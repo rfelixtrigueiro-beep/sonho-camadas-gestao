@@ -1,4 +1,4 @@
-export type SupplyUse={supplyId:string;name:string;quantity:string;unit:string;costPerUnit:string};
+export type SupplyUse={supplyId:string;name:string;quantity:string;unit:string;costPerUnit:string;quoteLot?:boolean};
 export type Sheet={name:string;batch:string;supplies:SupplyUse[];hours:string;printerId:string;printerName:string;printerWatts:string;printerKwh:string;printerHourly:string;minutes:string;labor:string;loss:string;commission:string;payment:string;tax:string;fixed:string;shipping:string;margin:string;price:string;productionDays:string;quoteQuantity?:string;quoteNotes?:string;printDuration?:string;quoteDeadlineManual?:boolean;quoteHoursPerWorkday?:string};
 
 export const blank:Sheet={name:'',batch:'',supplies:[],hours:'',printerId:'',printerName:'',printerWatts:'',printerKwh:'',printerHourly:'',minutes:'0',labor:'0',loss:'0',commission:'0',payment:'0',tax:'0',fixed:'0',shipping:'0',margin:'0',price:'0',productionDays:'0'};
@@ -55,14 +55,14 @@ export function calculate(s:Sheet){
  const margin=n.margin/100;
  if(rates+margin>=1)errors.margin='Margem + comissão + pagamento + impostos devem somar menos de 100%.';
 
- let supplies=0;
+ let supplies=0,quoteLotCost=0;
  s.supplies.forEach((item,i)=>{
   const quantity=number(item.quantity);
   const costPerUnit=number(item.costPerUnit);
   if(!item.supplyId||!item.name.trim())errors[`s${i}supply`]='Selecione um insumo cadastrado.';
   if(!Number.isFinite(quantity)||quantity<=0)errors[`s${i}quantity`]='Informe uma quantidade maior que zero.';
   if(!Number.isFinite(costPerUnit)||costPerUnit<0)errors[`s${i}cost`]='O valor do insumo precisa ser válido.';
-  supplies+=quantity*costPerUnit;
+  if(item.quoteLot===true)quoteLotCost+=quantity*costPerUnit;else supplies+=quantity*costPerUnit;
  });
 
  if(s.price.trim()&&number(s.price)!==0&&(!Number.isFinite(number(s.price))||number(s.price)<0))errors.price='Informe um preço válido ou use 0 quando não houver valor definido.';
@@ -81,8 +81,8 @@ export function calculate(s:Sheet){
  const informedPrice=s.price.trim()?number(s.price):0;
  const price=informedPrice>0?informedPrice:null;
  const contribution=price===null?null:price*(1-rates)-unit-expenses;
- if(![unit,suggested,...parts.map(p=>p[1])].every(Number.isFinite))return {errors:{batch:'Valores muito grandes para calcular. Revise a ficha.'},result:null};
- return {errors,result:{unit,batch:unit*n.batch,parts,suggested:Math.ceil(suggested*100-1e-9)/100,price,contribution,actualMargin:price===null?null:contribution!/price*100,rates,expenses}};
+ if(![unit,suggested,quoteLotCost,...parts.map(p=>p[1])].every(Number.isFinite))return {errors:{batch:'Valores muito grandes para calcular. Revise a ficha.'},result:null};
+ return {errors,result:{quoteLotCost,unit,batch:unit*n.batch,parts,suggested:Math.ceil(suggested*100-1e-9)/100,price,contribution,actualMargin:price===null?null:contribution!/price*100,rates,expenses}};
 }
 
 function legacySupplies(source:Record<string,unknown>):SupplyUse[]{
