@@ -251,7 +251,7 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
    const doc=new jsPDF({orientation:'portrait',unit:'mm',format:'a4',compress:true});
    const pageWidth=doc.internal.pageSize.getWidth(),margin=16,contentWidth=pageWidth-margin*2;
    const today=new Date(),validUntil=new Date(today);validUntil.setDate(validUntil.getDate()+7);
-   const quantity=quoteQuantity,unitPrice=quoteUnitCents/100,total=quoteTotalCents/100;
+   const quantity=quoteQuantity,total=quoteTotalCents/100;
    const logoUrl=new URL(`${import.meta.env.BASE_URL}brand/Logo_Otimizada_Preta.png`,window.location.origin).href;
    const logo=await loadPdfImage(logoUrl);
    if(logo){try{const logoSize=25,ratio=Math.min(logoSize/logo.width,logoSize/logo.height),width=logo.width*ratio,height=logo.height*ratio;doc.addImage(logo.data,'JPEG',margin+(logoSize-width)/2,13+(logoSize-height)/2,width,height,undefined,'FAST')}catch(error){console.warn('Orçamento: logo indisponível',error)}}
@@ -267,9 +267,8 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
 
    const tableY=94,colQuantity=112,colUnit=145,colTotal=pageWidth-margin;
    doc.setFillColor(23,52,65);doc.rect(margin,tableY,contentWidth,10,'F');doc.setTextColor(255,255,255);doc.setFont('helvetica','bold');doc.setFontSize(8);doc.text('DESCRIÇÃO',margin+4,tableY+6.5);doc.text('QTD.',colQuantity,tableY+6.5,{align:'right'});doc.text('VALOR UNIT.',colUnit,tableY+6.5,{align:'right'});doc.text('TOTAL',colTotal-4,tableY+6.5,{align:'right'});
-   doc.setFillColor(255,255,255);doc.setDrawColor(220,227,233);doc.rect(margin,tableY+10,contentWidth,17,'FD');doc.setFont('helvetica','normal');doc.setFontSize(9);doc.setTextColor(23,52,65);doc.text(sheet.name.trim(),margin+4,tableY+20,{maxWidth:82});doc.text(quantity.toLocaleString('pt-BR'),colQuantity,tableY+20,{align:'right'});doc.text(money(unitPrice),colUnit,tableY+20,{align:'right'});doc.setFont('helvetica','bold');doc.text(money(quantity*unitPrice),colTotal-4,tableY+20,{align:'right'});
+   doc.setFillColor(255,255,255);doc.setDrawColor(220,227,233);doc.rect(margin,tableY+10,contentWidth,17,'FD');doc.setFont('helvetica','normal');doc.setFontSize(9);doc.setTextColor(23,52,65);doc.text(sheet.name.trim(),margin+4,tableY+20,{maxWidth:82});doc.text(quantity.toLocaleString('pt-BR'),colQuantity,tableY+20,{align:'right'});doc.text(money(total/quantity),colUnit,tableY+20,{align:'right'});doc.setFont('helvetica','bold');doc.text(money(total),colTotal-4,tableY+20,{align:'right'});
 
-   if(quoteLotCents>0){doc.setFont('helvetica','normal');doc.setFontSize(9);doc.text('Insumos do lote inteiro',margin+4,124);doc.text(money(quoteLotCents/100),colTotal-4,124,{align:'right'});}
    doc.setFillColor(237,245,244);doc.roundedRect(112,126,pageWidth-margin-112,22,2,2,'F');doc.setFont('helvetica','normal');doc.setFontSize(8);doc.setTextColor(18,100,84);doc.text('VALOR TOTAL',118,134);doc.setFont('helvetica','bold');doc.setFontSize(17);doc.text(money(total),pageWidth-margin-5,143,{align:'right'});
    let detailsY=165;
    if(quotePhoto){
