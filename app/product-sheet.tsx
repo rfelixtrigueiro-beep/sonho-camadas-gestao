@@ -4,6 +4,7 @@ import {Archive,Clock3,Eraser,FileText,FolderOpen,Save,Search,Trash2} from 'luci
 import {blank,example,calculate,normalizeSheet,number,printMinutes,formatPrintDuration,formatDurationMinutes,estimateQuoteProduction,defaultQuoteHoursPerWorkday,validQuoteHoursPerWorkday,type Sheet,type SupplyUse} from '@/lib/pricing';
 import {money} from '@/lib/demo';
 import {supabase} from '@/lib/supabase';
+import {jsPDF} from 'jspdf';
 
 type Unit='un'|'g'|'kg'|'ml'|'l'|'cm'|'m';
 type CatalogSupply={id:string;nome:string;valor_compra:number;quantidade_compra:number;unidade_medida:Unit;ativo:boolean};
@@ -246,14 +247,13 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
   if(quoteUnitCents===null||quoteTotalCents===null)return;
   setQuoteGenerating(true);setStatus('Gerando orçamento em PDF…');
   try{
-   const {jsPDF}=await import('jspdf');
    const doc=new jsPDF({orientation:'portrait',unit:'mm',format:'a4',compress:true});
    const pageWidth=doc.internal.pageSize.getWidth(),margin=16,contentWidth=pageWidth-margin*2;
    const today=new Date(),validUntil=new Date(today);validUntil.setDate(validUntil.getDate()+7);
    const quantity=quoteQuantity,unitPrice=quoteUnitCents/100,total=quoteTotalCents/100;
    const logoUrl=new URL(`${import.meta.env.BASE_URL}brand/Logo_Otimizada_Preta.png`,window.location.origin).href;
    const logo=await loadPdfImage(logoUrl);
-   if(logo){const logoSize=25,ratio=Math.min(logoSize/logo.width,logoSize/logo.height),width=logo.width*ratio,height=logo.height*ratio;doc.addImage(logo.data,'JPEG',margin+(logoSize-width)/2,13+(logoSize-height)/2,width,height,undefined,'FAST')}
+   if(logo){try{const logoSize=25,ratio=Math.min(logoSize/logo.width,logoSize/logo.height),width=logo.width*ratio,height=logo.height*ratio;doc.addImage(logo.data,'JPEG',margin+(logoSize-width)/2,13+(logoSize-height)/2,width,height,undefined,'FAST')}catch(error){console.warn('Orçamento: logo indisponível',error)}}
    doc.setTextColor(23,52,65);doc.setFont('helvetica','bold');doc.setFontSize(18);doc.text('ORÇAMENTO',margin+32,21);
    doc.setFontSize(11);doc.text('Sonho em Camadas 3D',margin+32,28);
    doc.setFont('helvetica','normal');doc.setFontSize(8.5);doc.setTextColor(86,101,115);doc.text('Ideias que ganham forma',margin+32,33);
@@ -274,8 +274,7 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
     const photoY=126;
     const scale=Math.min(70/quotePhoto.width,36/quotePhoto.height);
     const width=quotePhoto.width*scale,height=quotePhoto.height*scale;
-    doc.addImage(quotePhoto.data,'JPEG',margin,photoY,width,height,undefined,'FAST');
-    detailsY=Math.max(detailsY,photoY+height+9);
+    try{doc.addImage(quotePhoto.data,'JPEG',margin,photoY,width,height,undefined,'FAST');detailsY=Math.max(detailsY,photoY+height+9)}catch(error){console.warn('Orçamento: foto indisponível',error);setStatus('Foto indisponível; gerando orçamento sem a imagem.')}
    }
    doc.setFont('helvetica','bold');doc.setFontSize(10);doc.setTextColor(23,52,65);doc.text('Informações do orçamento',margin,detailsY);
    doc.setFont('helvetica','normal');doc.setFontSize(9);doc.setTextColor(86,101,115);
@@ -299,7 +298,7 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
    doc.text('Valores calculados a partir da ficha atual.',pageWidth-margin,280,{align:'right'});
    const filename=sheet.name.trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/gi,'-').replace(/^-|-$/g,'').toLowerCase()||'produto';
    doc.save(`orcamento-${filename}-${today.toISOString().slice(0,10)}.pdf`);setStatus('Orçamento gerado e baixado. A ficha e o estoque não foram alterados.');
-  }catch{setStatus('Não foi possível gerar o orçamento. Tente novamente.')}finally{setQuoteGenerating(false)}
+  }catch(error){console.error('Falha ao gerar orçamento PDF',error);setStatus('Não foi possível gerar o orçamento em PDF. Consulte o console do navegador (F12) para identificar a falha.')}finally{setQuoteGenerating(false)}
  }
 
  function field(k:string,label:string){
