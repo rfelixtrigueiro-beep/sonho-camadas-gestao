@@ -66,9 +66,15 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
  const quoteDeadline=manualDeadline?sheet.productionDays:String(estimate?.days??'');
  const quoteUnitCents=result?Math.round((result.price??result.suggested)*100):null;
  const quoteLotCents=result?Math.round(result.quoteLotCost*100):0;
- const quoteTotalCents=validQuoteQuantity&&quoteUnitCents!==null?quoteQuantity*quoteUnitCents+quoteLotCents:null;
+ const quoteSubtotalCents=validQuoteQuantity&&quoteUnitCents!==null?quoteQuantity*quoteUnitCents+quoteLotCents:null;
+ const discountType=sheet.quoteDiscountType==='percent'?'percent':'value';
+ const discountInput=sheet.quoteDiscountValue??'';
+ const discountValue=discountInput.trim()?number(discountInput):0;
+ const discountError=!Number.isFinite(discountValue)||discountValue<0?'Informe um desconto válido.':discountType==='percent'&&discountValue>100?'O desconto não pode superar 100%.':discountType==='value'&&quoteSubtotalCents!==null&&Math.round(discountValue*100)>quoteSubtotalCents?'O desconto não pode superar o subtotal.':'';
+ const discountCents=discountError||quoteSubtotalCents===null?0:Math.round(discountType==='percent'?quoteSubtotalCents*discountValue/100:discountValue*100);
+ const quoteTotalCents=quoteSubtotalCents===null?null:quoteSubtotalCents-discountCents;
  const quoteQuantityError=!validQuoteQuantity?'Informe uma quantidade inteira maior que zero.':
-  quoteTotalCents!==null&&!Number.isSafeInteger(quoteTotalCents)?'O valor do orçamento é muito alto. Revise a quantidade ou o preço.':'';
+  quoteSubtotalCents!==null&&!Number.isSafeInteger(quoteSubtotalCents)?'O valor do orçamento é muito alto. Revise a quantidade ou o preço.':'';
 
  useEffect(()=>{let live=true;void (async()=>{
   setStatus('Carregando ficha, insumos e impressoras…');
@@ -223,6 +229,7 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
    document.getElementById('quote-photo')?.focus();
    return;
   }
+  if(discountError){setStatus(discountError);document.getElementById('quote-discount')?.focus();return;}
   if(quoteQuantityError){
    setQuoteAttempted(true);
    setStatus(`Quantidade de peças no orçamento: ${quoteQuantityError}`);
@@ -251,7 +258,7 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
    const doc=new jsPDF({orientation:'portrait',unit:'mm',format:'a4',compress:true});
    const pageWidth=doc.internal.pageSize.getWidth(),margin=16,contentWidth=pageWidth-margin*2;
    const today=new Date(),validUntil=new Date(today);validUntil.setDate(validUntil.getDate()+7);
-   const quantity=quoteQuantity,total=quoteTotalCents/100;
+   const quantity=quoteQuantity,total=quoteTotalCents/100,subtotal=(quoteSubtotalCents??0)/100;
    const logoUrl=new URL(`${import.meta.env.BASE_URL}brand/Logo_Otimizada_Preta.png`,window.location.origin).href;
    const logo=await loadPdfImage(logoUrl);
    if(logo){try{const logoSize=25,ratio=Math.min(logoSize/logo.width,logoSize/logo.height),width=logo.width*ratio,height=logo.height*ratio;doc.addImage(logo.data,'JPEG',margin+(logoSize-width)/2,13+(logoSize-height)/2,width,height,undefined,'FAST')}catch(error){console.warn('Orçamento: logo indisponível',error)}}
@@ -267,8 +274,9 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
 
    const tableY=94,colQuantity=112,colUnit=145,colTotal=pageWidth-margin;
    doc.setFillColor(23,52,65);doc.rect(margin,tableY,contentWidth,10,'F');doc.setTextColor(255,255,255);doc.setFont('helvetica','bold');doc.setFontSize(8);doc.text('DESCRIÇÃO',margin+4,tableY+6.5);doc.text('QTD.',colQuantity,tableY+6.5,{align:'right'});doc.text('VALOR UNIT.',colUnit,tableY+6.5,{align:'right'});doc.text('TOTAL',colTotal-4,tableY+6.5,{align:'right'});
-   doc.setFillColor(255,255,255);doc.setDrawColor(220,227,233);doc.rect(margin,tableY+10,contentWidth,17,'FD');doc.setFont('helvetica','normal');doc.setFontSize(9);doc.setTextColor(23,52,65);doc.text(sheet.name.trim(),margin+4,tableY+20,{maxWidth:82});doc.text(quantity.toLocaleString('pt-BR'),colQuantity,tableY+20,{align:'right'});doc.text(money(total/quantity),colUnit,tableY+20,{align:'right'});doc.setFont('helvetica','bold');doc.text(money(total),colTotal-4,tableY+20,{align:'right'});
+   doc.setFillColor(255,255,255);doc.setDrawColor(220,227,233);doc.rect(margin,tableY+10,contentWidth,17,'FD');doc.setFont('helvetica','normal');doc.setFontSize(9);doc.setTextColor(23,52,65);doc.text(sheet.name.trim(),margin+4,tableY+20,{maxWidth:82});doc.text(quantity.toLocaleString('pt-BR'),colQuantity,tableY+20,{align:'right'});doc.text(money(subtotal/quantity),colUnit,tableY+20,{align:'right'});doc.setFont('helvetica','bold');doc.text(money(subtotal),colTotal-4,tableY+20,{align:'right'});
 
+   if(discountCents>0){doc.setFont('helvetica','normal');doc.setFontSize(9);doc.text(discountType==='percent'?`Desconto (${discountValue.toLocaleString('pt-BR')}%)`:'Desconto',margin+4,124);doc.text('- '+money(discountCents/100),colTotal-4,124,{align:'right'});}
    doc.setFillColor(237,245,244);doc.roundedRect(112,126,pageWidth-margin-112,22,2,2,'F');doc.setFont('helvetica','normal');doc.setFontSize(8);doc.setTextColor(18,100,84);doc.text('VALOR TOTAL',118,134);doc.setFont('helvetica','bold');doc.setFontSize(17);doc.text(money(total),pageWidth-margin-5,143,{align:'right'});
    let detailsY=165;
    if(quotePhoto){
@@ -349,7 +357,68 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
     }} aria-invalid={!hasValidWorkday} aria-describedby="quote-hours-per-workday-help"/>
    </label>
    <p className={hasValidWorkday?'muted':'field-error'} id="quote-hours-per-workday-help">Informe mais de 0 e até 24 horas. Esse valor é usado para estimar o prazo.</p>
-   {!quoteQuantityError&&quoteTotalCents!==null&&quoteUnitCents!==null&&<p aria-live="polite">{quoteQuantity.toLocaleString('pt-BR')} × {money(quoteUnitCents/100)}{quoteLotCents>0&&<> + {money(quoteLotCents/100)} (insumos do lote)</>} = <strong>{money(quoteTotalCents/100)}</strong></p>}
+   <div className="fields"><label>Tipo de desconto<select value={discountType} onChange={event=>change('quoteDiscountType',event.target.value)}><option value="value">Valor (R$)</option><option value="percent">Percentual (%)</option></select></label><label>Desconto ({discountType==='percent'?'%':'R&&quoteUnitCents!==null&&<p aria-live="polite">{quoteQuantity.toLocaleString('pt-BR')} × {money(quoteUnitCents/100)}{quoteLotCents>0&&<> + {money(quoteLotCents/100)} (insumos do lote)</>}{discountCents>0&&<> − {money(discountCents/100)} (desconto)</>} = <strong>{money(quoteTotalCents/100)}</strong></p>}
+   <label htmlFor="quote-deadline">Prazo de produção em dias úteis (opcional)
+    <input id="quote-deadline" inputMode="numeric" value={quoteDeadline} onChange={event=>{
+     const value=event.target.value;
+     setSheet(current=>({...current,productionDays:value,quoteDeadlineManual:true}));
+     setStatus('Prazo do orçamento atualizado.');
+    }} aria-invalid={Boolean(errors.productionDays)} aria-describedby={errors.productionDays?'quote-deadline-help quote-deadline-error':'quote-deadline-help'}/>
+   </label>
+   <div className="muted" id="quote-deadline-help" aria-live="polite">
+    {estimate
+     ?<p>Estimativa automática: {estimate.batches.toLocaleString('pt-BR')} {estimate.batches===1?'lote':'lotes'} × {formatDurationMinutes(printTimeMinutes)} = {formatDurationMinutes(estimate.totalMinutes)} de impressão (HH:MM). Prazo de {estimate.days.toLocaleString('pt-BR')} {estimate.days===1?'dia útil':'dias úteis'}, considerando {hoursPerWorkday.toLocaleString('pt-BR')} {hoursPerWorkday===1?'hora':'horas'} por dia útil.</p>
+     :deadlineInputs.length>0
+      ?<p>Para calcular o prazo, preencha: {deadlineInputs.join(', ')}.</p>
+      :<p>Não foi possível estimar o prazo. Revise a quantidade e o tempo de impressão.</p>}
+    <p>{manualDeadline?'O prazo foi ajustado manualmente. Use “Usar prazo automático” para voltar a acompanhar a estimativa.':'Você pode ajustar o prazo para o cliente ou informar 0 para exibir “a combinar”.'}</p>
+   </div>
+   {errors.productionDays&&<p className="field-error" id="quote-deadline-error">{errors.productionDays}</p>}
+   {manualDeadline&&<button type="button" className="secondary" onClick={()=>{
+    setSheet(current=>({...current,productionDays:'0',quoteDeadlineManual:false}));
+    setStatus('Prazo automático do orçamento restaurado.');
+   }}>Usar prazo automático</button>}
+   <label className="wide-field" htmlFor="quote-notes">Observação (opcional)
+    <textarea id="quote-notes" className="quote-notes" rows={3} value={sheet.quoteNotes??''} onChange={event=>{
+     const value=event.target.value;
+     setSheet(current=>({...current,quoteNotes:value}));
+     setStatus('Observação do orçamento atualizada.');
+    }}/>
+   </label>
+   <label htmlFor="quote-photo">Foto do produto para o orçamento (opcional)
+    <input id="quote-photo" type="file" accept="image/jpeg,image/png,image/webp" disabled={quoteGenerating}
+     aria-describedby="quote-photo-help quote-photo-status" aria-invalid={Boolean(quotePhotoState.error)}
+     onChange={event=>{
+      const file=event.target.files?.[0];
+      event.target.value='';
+      if(file)void selectQuotePhoto(file);
+     }}/>
+   </label>
+   <p className="muted" id="quote-photo-help">JPG, PNG ou WebP, até 10 MB. A foto é usada neste PDF. Anexe novamente se reabrir a ficha.</p>
+   <div id="quote-photo-status" aria-live="polite">
+    {quotePhotoState.loading&&<p>Preparando a foto…</p>}
+    {quotePhotoState.error&&<p className="field-error">{quotePhotoState.error}</p>}
+   </div>
+   {/* oxlint-disable-next-line next/no-img-element -- shows a local image already resized for PDF export */}
+   {quotePhoto&&<img className="quote-photo-preview" src={quotePhoto.data} alt="Prévia da foto do orçamento"/>}
+   {(quotePhoto||quotePhotoState.error||quotePhotoState.loading)&&<button type="button" className="secondary" disabled={quoteGenerating} onClick={clearQuotePhoto}>Remover foto</button>}
+  </section>
+
+  <div className="calculator-layout"><section className="panel calculator-result" aria-live="polite"><p className="eyebrow">RESULTADO DA FICHA</p><h2>{sheet.name||'Seu produto'}</h2>{!result?<><p className="callout">Cálculo incompleto. Revise os campos indicados abaixo. Campo vazio não significa custo zero.</p><p>{Object.keys(errors).length} {Object.keys(errors).length===1?'campo precisa':'campos precisam'} de revisão.</p></>:<><div className="result-pair"><div><small>Custo por unidade</small><strong>{money(result.unit)}</strong></div><div><small>Preço mínimo para a margem desejada</small><strong>{money(result.suggested)}</strong></div></div><dl>{result.parts.map(([name,value])=><div key={name}><dt>{name}</dt><dd>{money(value)}</dd></div>)}<div><dt>Adicional único do orçamento (sem margem)</dt><dd>{money(result.quoteLotCost)}</dd></div><div><dt>Custo do lote</dt><dd>{money(result.batch)}</dd></div><div><dt>Tarifa fixa + frete por unidade</dt><dd>{money(result.expenses)}</dd></div>{result.price!==null&&<><div><dt>Preço informado</dt><dd>{money(result.price)}</dd></div><div><dt>Taxas no preço informado</dt><dd>{money(result.price*result.rates)}</dd></div><div><dt>Contribuição por unidade</dt><dd>{money(result.contribution!)}</dd></div><div><dt>Margem no preço informado</dt><dd>{result.actualMargin!.toLocaleString('pt-BR',{maximumFractionDigits:2})}%</dd></div></>}</dl>{result.contribution!==null&&result.contribution<0&&<p className="field-error">O preço informado não cobre os custos e as despesas desta ficha.</p>}<p className="footnote">Margem é a parcela da venda que sobra após os custos e taxas informados. A sugestão é arredondada para cima no centavo.</p></>}</section>
+
+   <div className="calculator-fields">
+    <section className="panel calculator-supplies"><h2>Insumos do lote</h2><p className="muted">Adicione quantos insumos forem necessários e informe o consumo total do lote.</p><label className="supply-picker">Adicionar insumo<select value="" onChange={event=>{addSupply(event.target.value);event.target.value=''}}><option value="">Selecione um insumo</option>{catalog.filter(supply=>supply.ativo&&!sheet.supplies.some(item=>item.supplyId===supply.id)).map(supply=><option key={supply.id} value={supply.id}>{supply.nome} · {money(costPerUnit(supply))}/{supply.unidade_medida}</option>)}</select></label>{sheet.supplies.length===0?<p className="callout">Nenhum insumo adicionado. Use a lista acima para incluir PLA, argolas, embalagens e outros itens.</p>:sheet.supplies.map((item,index)=><fieldset className="supply-use-card" key={item.supplyId}><legend>{item.name}</legend><p>{money(number(item.costPerUnit))} por {item.unit}</p><label>{item.quoteLot?'Quantidade para o orçamento inteiro':'Quantidade usada no lote de produção'} ({item.unit})<input inputMode="decimal" value={item.quantity} onChange={event=>changeSupplies(sheet.supplies.map((old,itemIndex)=>itemIndex===index?{...old,quantity:event.target.value}:old))} aria-invalid={!!errors[`s${index}quantity`]}/>{errors[`s${index}quantity`]&&<span className="field-error">{errors[`s${index}quantity`]}</span>}</label><button className="secondary" onClick={()=>changeSupplies(sheet.supplies.filter((_,itemIndex)=>itemIndex!==index))}>Remover insumo</button></fieldset>)}</section>
+
+    <section className="panel"><h2>Lote e impressão</h2><p className="muted">Selecione a impressora. A potência e os custos cadastrados serão usados automaticamente.</p><label className="printer-picker" htmlFor="printer-select">Impressora utilizada<select id="printer-select" value={sheet.printerId} onChange={event=>selectPrinter(event.target.value)} aria-invalid={!!errors.printerId}><option value="">Selecione a impressora</option>{sheet.printerId&&!printers.some(item=>item.id===sheet.printerId&&item.ativo)&&<option value={sheet.printerId}>{sheet.printerName} · configuração da ficha</option>}{printers.filter(printer=>printer.ativo).map(printer=><option key={printer.id} value={printer.id}>{printer.nome}</option>)}</select>{errors.printerId&&<span className="field-error">{errors.printerId}</span>}</label>{sheet.printerId&&<div className="printer-values"><span><small>Potência</small><strong>{number(sheet.printerWatts).toLocaleString('pt-BR')} W</strong></span><span><small>Energia</small><strong>{money(number(sheet.printerKwh))}/kWh</strong></span><span><small>Máquina</small><strong>{money(number(sheet.printerHourly))}/hora</strong></span></div>}<div className="fields">{field('batch','Peças produzidas no lote')}{field('hours','Impressão do lote (HH:MM)')}</div></section>
+
+    {groups.map(group=><section className="panel" key={group.title}><h2>{group.title}</h2><p className="muted">{group.hint}</p><div className="fields">{group.fields.map(([fieldName,label])=>field(fieldName,label))}</div>{group.title==='Trabalho'&&<p className="footnote">A reserva de perdas é aplicada aos insumos do lote de produção; insumos do orçamento inteiro são adicionados uma única vez, sem margem. Preço sugerido = (custo unitário + tarifa fixa + frete) ÷ (1 − taxas percentuais − margem desejada).</p>}</section>)}
+   </div>
+  </div>
+  <section className="panel simulation-library"><div className="section-title"><div><p className="eyebrow">HISTÓRICO DE CÁLCULOS</p><h2>Simulações salvas</h2><p className="muted">Busque, edite, atualize ou exclua uma ficha de cálculo.</p></div><span className="badge">{simulations.length}</span></div><label className="simulation-search" htmlFor="simulation-search"><Search size={17}/><span>Buscar simulação</span><input id="simulation-search" value={simulationSearch} onChange={event=>setSimulationSearch(event.target.value)} placeholder="Nome do produto"/></label>{simulationsLoading?<p className="muted">Carregando simulações…</p>:simulations.length===0?<p className="callout">Nenhuma simulação salva neste ambiente.</p>:<div className="simulation-list">{simulations.filter(item=>item.nome.toLocaleLowerCase('pt-BR').includes(simulationSearch.trim().toLocaleLowerCase('pt-BR'))).map(item=><article key={item.id}><div><strong>{item.nome}</strong><span><Clock3 size={14}/>{new Date(item.updated_at).toLocaleString('pt-BR')}</span></div><dl><div><dt>Custo unitário</dt><dd>{money(Number(item.result.unit))}</dd></div><div><dt>Preço sugerido</dt><dd>{money(Number(item.result.suggested))}</dd></div></dl><div className="simulation-actions"><button type="button" className="secondary" disabled={editingSimulationId===item.id||Boolean(deletingSimulationId)} onClick={()=>openSimulation(item)}><FolderOpen size={16}/>{editingSimulationId===item.id?'Em edição':'Editar cálculo'}</button><button type="button" className="simulation-delete" disabled={Boolean(deletingSimulationId)} onClick={()=>void deleteSimulation(item)}><Trash2 size={16}/>{deletingSimulationId===item.id?'Excluindo…':'Excluir'}</button></div></article>)}</div>}</section>
+ </div>;
+}
+})<input id="quote-discount" inputMode="decimal" value={discountInput} onChange={event=>change('quoteDiscountValue',event.target.value)} placeholder="0" aria-invalid={Boolean(discountError)}/></label></div>{discountError&&<p className="field-error">{discountError}</p>}
+   {!quoteQuantityError&&!discountError&&quoteTotalCents!==null&&quoteUnitCents!==null&&<p aria-live="polite">{quoteQuantity.toLocaleString('pt-BR')} × {money(quoteUnitCents/100)}{quoteLotCents>0&&<> + {money(quoteLotCents/100)} (insumos do lote)</>} = <strong>{money(quoteTotalCents/100)}</strong></p>}
    <label htmlFor="quote-deadline">Prazo de produção em dias úteis (opcional)
     <input id="quote-deadline" inputMode="numeric" value={quoteDeadline} onChange={event=>{
      const value=event.target.value;
