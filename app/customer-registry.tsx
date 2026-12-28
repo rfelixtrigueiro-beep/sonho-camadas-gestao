@@ -2,10 +2,11 @@
 
 import {useEffect,useState,type SyntheticEvent} from 'react';
 import {supabase} from '@/lib/supabase';
+import {useSessionDraft} from '@/lib/session-draft';
 
 type Customer={id:string;nome:string;telefone:string|null;email:string|null};
 type CustomerOrder={id:string;cliente_id:string|null;cliente_nome:string};
-type RegistryProps={environment:string;onChanged:()=>void};
+type RegistryProps={environment:string;userId?:string;onChanged:()=>void};
 const columns='id,nome,telefone,email';
 const emptyCustomer={id:'',nome:'',telefone:'',email:''};
 
@@ -15,9 +16,13 @@ async function listCustomers(environment:string){
  return data as Customer[];
 }
 
-export default function CustomerRegistry({environment,onChanged,version}:{version:number}&RegistryProps){
+export default function CustomerRegistry({environment,userId,onChanged,version}:{version:number}&RegistryProps){
  const [customers,setCustomers]=useState<Customer[]>([]);
- const [draft,setDraft]=useState<Customer|null>(null);
+ const [draft,setDraft]=useSessionDraft<Customer|null>(userId?`farm.customerDraft.v1.${environment}.${userId}`:'',null,value=>{
+  const item=value as Customer|null;
+  return item&&typeof item.id==='string'&&typeof item.nome==='string'&&(item.telefone===null||typeof item.telefone==='string')&&(item.email===null||typeof item.email==='string')?item:null;
+ });
+ function replaceDraft(next:Customer|null){if(!draft||window.confirm('Descartar o rascunho atual do cliente?')){setDraft(next);setMessage('')}}
  const [query,setQuery]=useState('');
  const [message,setMessage]=useState('');
  const [loading,setLoading]=useState(true);
@@ -59,48 +64,48 @@ export default function CustomerRegistry({environment,onChanged,version}:{versio
  const visible=customers.filter(customer=>[customer.nome,customer.telefone,customer.email].some(value=>value?.toLocaleLowerCase('pt-BR').includes(search)));
  return <>
   <div className="section-title"><div><h3>Clientes</h3><p className="muted">Corrija o nome do cliente para atualizar os pedidos vinculados.</p></div>
-   <button type="button" className="secondary" disabled={loading||saving} onClick={()=>{setDraft(emptyCustomer);setMessage('')}}>Novo cliente</button>
+   <button type="button" className="secondary" disabled={loading||saving} onClick={()=>replaceDraft(emptyCustomer)}>Novo cliente</button>
   </div>
   {draft&&<form className="registry-form" onSubmit={save}>
-   <label>Nome do cliente<input value={draft.nome} maxLength={160} required onChange={event=>setDraft({...draft,nome:event.target.value})}/></label>
-   <label>Telefone ou WhatsApp<input type="tel" value={draft.telefone??''} onChange={event=>setDraft({...draft,telefone:event.target.value})}/></label>
-   <label>E-mail<input type="email" value={draft.email??''} onChange={event=>setDraft({...draft,email:event.target.value})}/></label>
+   <label>Nome do cliente<input value={draft.nome} disabled={saving} maxLength={160} required onChange={event=>setDraft({...draft,nome:event.target.value})}/></label>
+   <label>Telefone ou WhatsApp<input type="tel" value={draft.telefone??''} disabled={saving} onChange={event=>setDraft({...draft,telefone:event.target.value})}/></label>
+   <label>E-mail<input type="email" value={draft.email??''} disabled={saving} onChange={event=>setDraft({...draft,email:event.target.value})}/></label>
    <div className="registry-form-actions"><button disabled={saving}>{saving?'Salvando…':'Salvar cliente'}</button>
-    <button type="button" className="secondary" disabled={saving} onClick={()=>setDraft(null)}>Cancelar</button></div>
+    <button type="button" className="secondary" disabled={saving} onClick={()=>replaceDraft(null)}>Cancelar</button></div>
   </form>}
   {message&&<output className="notice">{message}</output>}
   <label>Buscar cliente<input value={query} onChange={event=>setQuery(event.target.value)} placeholder="Nome, telefone ou e-mail"/></label>
   <div className="printer-summary">
    {loading?<p>Carregando clientes…</p>:visible.length===0?<p className="muted">Nenhum cliente encontrado. Você também pode cadastrar um cliente pela lista de pedidos.</p>:visible.map(customer=><article key={customer.id}>
     <strong>{customer.nome}</strong><span>{[customer.telefone,customer.email].filter(Boolean).join(' · ')||'Sem contato informado'}</span>
-    <div className="registry-card-actions"><button type="button" className="secondary" disabled={saving} onClick={()=>{setDraft(customer);setMessage('')}}>Editar cliente</button></div>
+    <div className="registry-card-actions"><button type="button" className="secondary" disabled={saving} onClick={()=>replaceDraft(customer)}>Editar cliente</button></div>
    </article>)}
   </div>
  </>;
 }
 
-export function OrderCustomerAction({order,environment,onChanged}:RegistryProps&{order:CustomerOrder}){
- const [open,setOpen]=useState(false);
+export function OrderCustomerAction({order,environment,userId,onChanged}:RegistryProps&{order:CustomerOrder}){
+ const [draft,setDraft]=useSessionDraft<{selected:string;name:string}|null>(userId?`farm.orderCustomerDraft.v1.${environment}.${userId}.${order.id}`:'',null,value=>{
+  const item=value as {selected:string;name:string}|null;return item&&typeof item.selected==='string'&&typeof item.name==='string'?item:null;
+ });
+ const open=Boolean(draft),selected=draft?.selected??'',name=draft?.name??order.cliente_nome;
  const [customers,setCustomers]=useState<Customer[]>([]);
- const [selected,setSelected]=useState('');
- const [name,setName]=useState(order.cliente_nome);
+ const setSelected=(value:string)=>setDraft({selected:value,name});
+ const setName=(value:string)=>setDraft({selected,name:value});
  const [busy,setBusy]=useState(false);
  const [message,setMessage]=useState('');
  const panelId=`order-customer-${order.id}`;
 
- async function toggle(){
-  if(open){setOpen(false);return}
-  setOpen(true);
-  setMessage('');
-  setSelected('');
-  setName(order.cliente_nome);
-  if(order.cliente_id)return;
-  setBusy(true);
-  try{setCustomers(await listCustomers(environment))}
-  catch{setMessage('Não foi possível consultar o cadastro. Feche e tente novamente.')}
-  finally{setBusy(false)}
+ useEffect(()=>{
+  if(!open||order.cliente_id)return;
+  let active=true;setBusy(true);
+  void listCustomers(environment).then(data=>{if(active)setCustomers(data)}).catch(()=>{if(active)setMessage('Não foi possível consultar o cadastro. Tente novamente.')}).finally(()=>{if(active)setBusy(false)});
+  return()=>{active=false};
+ },[open,environment,order.cliente_id]);
+ function toggle(){
+  if(open){if(window.confirm('Descartar as alterações do cliente deste pedido?'))setDraft(null);return}
+  setMessage('');setDraft({selected:'',name:order.cliente_nome});
  }
-
  async function save(event:SyntheticEvent<HTMLFormElement>){
   event.preventDefault();
   if((!selected&&!name.trim())||busy)return;
@@ -115,7 +120,7 @@ export function OrderCustomerAction({order,environment,onChanged}:RegistryProps&
     const {error}=await supabase.rpc('farm_link_order_customer',{p_order_id:order.id,p_environment:environment,p_customer_id:selected||null,p_name:selected?null:name.trim()});
     if(error)throw error;
    }
-   setOpen(false);
+   setDraft(null);
    onChanged();
   }catch{setMessage('Não foi possível atualizar o cliente. Atualize o pedido e tente novamente.')}
   finally{setBusy(false)}

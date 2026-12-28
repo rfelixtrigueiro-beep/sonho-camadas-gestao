@@ -5,6 +5,8 @@ import {blank,example,calculate,calculateGraphicQuote,quoteItemCents,normalizeSh
 import {money} from '@/lib/demo';
 import {supabase} from '@/lib/supabase';
 import {isSupplyCompatible,type SupplyCategory} from '@/lib/supply-category';
+import {SlicerImportPanel} from './slicer-import';
+import {mergeImportedSupplies} from '@/lib/slicer-import';
 import './pricing-workspace.css';
 
 type Unit='un'|'g'|'kg'|'ml'|'l'|'cm'|'m';
@@ -120,6 +122,15 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
  const change=(k:keyof Sheet,v:string)=>{setSheet(current=>({...current,[k]:v}));setSaved(false);setStatus('Alterações ainda não salvas.')};
  const changeSupplies=(supplies:SupplyUse[])=>{setSheet(current=>({...current,supplies}));setSaved(false);setStatus('Alterações ainda não salvas.')};
  const costPerUnit=(supply:CatalogSupply)=>Number(supply.valor_compra)/Number(supply.quantidade_compra);
+
+ function applySlicerImport(minutes:number,materials:SupplyUse[]){
+  if(graphic||!loaded||busy)return false;
+  const {replaced,supplies}=mergeImportedSupplies(sheet.supplies,materials);
+  if((replaced.length||sheet.hours.trim())&&!window.confirm(`Atualizar o tempo de impressão${replaced.length?' e substituir os seguintes insumos: '+replaced.map(s=>s.name).join(', '):''}? Os demais dados serão mantidos.`))return false;
+  setSheet(current=>({...current,hours:String(minutes/60),printDuration:formatDurationMinutes(minutes),supplies}));
+  setSaved(false);setTouched({});setStatus('Dados do fatiamento aplicados. Confira a quantidade de peças e a impressora utilizada.');
+  return true;
+ }
 
  function addSupply(supplyId:string){
   const supply=catalog.find(item=>item.id===supplyId&&item.ativo&&isSupplyCompatible(item.categoria,graphic));
@@ -411,6 +422,7 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
  <div className="pricing-heading"><div><h2>Ficha de precificação</h2><p className="muted">Rascunhos ficam neste navegador. Salve a simulação para guardar a ficha na conta.</p></div><div className="pricing-utilities"><button type="button" className="secondary" disabled={!loaded||busy} onClick={loadExample}>Preencher exemplo</button><button type="button" className="secondary" disabled={!loaded||busy} onClick={()=>void clearSheet()}><Eraser size={16}/>Limpar</button></div></div>
  <div className="calculator-layout pricing-layout"><div className="calculator-fields pricing-inputs">
  <section className="panel pricing-mode"><h2>Modalidade de precificação</h2><div className="pricing-mode-options" role="group" aria-label="Modalidade de precificação"><button type="button" className={graphic?'secondary':'pricing-mode-active'} aria-pressed={!graphic} disabled={!loaded||busy} onClick={()=>selectMode('3d')}><Box size={25}/><span><strong>Impressão 3D</strong><small>Produção por lote</small></span></button><button type="button" className={graphic?'pricing-mode-active':'secondary'} aria-pressed={graphic} disabled={!loaded||busy} onClick={()=>selectMode('graphic')}><Printer size={25}/><span><strong>Gráfica Rápida</strong><small>Produção por folha A4</small></span></button></div></section>
+ {!graphic&&<SlicerImportPanel catalog={catalog} disabled={!loaded||busy} onApply={applySlicerImport}/>}
  <section className="panel"><h2>Identificação do produto</h2><label htmlFor="product-name">Nome do produto<input id="product-name" placeholder={graphic?'Ex.: Etiquetas escolares':'Ex.: Chaveiro personalizado'} value={sheet.name} onChange={event=>change('name',event.target.value)} onBlur={()=>touch('name')} aria-invalid={showError('name')} aria-describedby={showError('name')?'name-error':undefined}/>{showError('name')&&<span className="field-error" id="name-error">{errors.name}</span>}</label><div className="fields pricing-quantity"><div>   <label htmlFor="quote-quantity">{graphic?'Quantidade de etiquetas no orçamento':'Quantidade de peças no orçamento'}
     <input id="quote-quantity" inputMode="numeric" value={quoteQuantityInput}
      onChange={event=>{

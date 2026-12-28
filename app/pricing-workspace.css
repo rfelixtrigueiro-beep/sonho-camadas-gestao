@@ -56,3 +56,9 @@
 .graphic-time-summary dd{margin:0;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .graphic-time-summary .graphic-machine-total{color:#126454;font-weight:700}
 .graphic-time-summary small{display:block;margin-top:8px;color:#566573;font-size:11px}
+.slicer-import h2{display:flex;align-items:center;gap:8px}
+.slicer-upload{border:1px dashed #97b8ae;border-radius:10px;background:#f5faf8;padding:14px;margin-top:12px}
+.slicer-upload label{margin:0}.slicer-upload small,.slicer-totals small{color:#53676b;font-size:12px}
+.slicer-preview{display:grid;gap:12px;margin-top:16px}.slicer-preview p{margin:0}.slicer-filename{overflow-wrap:anywhere}
+.slicer-totals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.slicer-totals>div{display:grid;gap:4px;background:#edf5f2;border-radius:8px;padding:12px}.slicer-totals strong{font-size:21px;color:#126454}
+.slicer-material{border-top:1px solid #dce3e9;padding-top:12px}.slicer-material label{display:block;margin-top:8px}.slicer-import .actions{display:flex;flex-wrap:wrap;gap:8px}
