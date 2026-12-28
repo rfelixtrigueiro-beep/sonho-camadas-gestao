@@ -357,68 +357,8 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
     }} aria-invalid={!hasValidWorkday} aria-describedby="quote-hours-per-workday-help"/>
    </label>
    <p className={hasValidWorkday?'muted':'field-error'} id="quote-hours-per-workday-help">Informe mais de 0 e até 24 horas. Esse valor é usado para estimar o prazo.</p>
-   <div className="fields"><label>Tipo de desconto<select value={discountType} onChange={event=>change('quoteDiscountType',event.target.value)}><option value="value">Valor (R$)</option><option value="percent">Percentual (%)</option></select></label><label>Desconto ({discountType==='percent'?'%':'R&&quoteUnitCents!==null&&<p aria-live="polite">{quoteQuantity.toLocaleString('pt-BR')} × {money(quoteUnitCents/100)}{quoteLotCents>0&&<> + {money(quoteLotCents/100)} (insumos do lote)</>}{discountCents>0&&<> − {money(discountCents/100)} (desconto)</>} = <strong>{money(quoteTotalCents/100)}</strong></p>}
-   <label htmlFor="quote-deadline">Prazo de produção em dias úteis (opcional)
-    <input id="quote-deadline" inputMode="numeric" value={quoteDeadline} onChange={event=>{
-     const value=event.target.value;
-     setSheet(current=>({...current,productionDays:value,quoteDeadlineManual:true}));
-     setStatus('Prazo do orçamento atualizado.');
-    }} aria-invalid={Boolean(errors.productionDays)} aria-describedby={errors.productionDays?'quote-deadline-help quote-deadline-error':'quote-deadline-help'}/>
-   </label>
-   <div className="muted" id="quote-deadline-help" aria-live="polite">
-    {estimate
-     ?<p>Estimativa automática: {estimate.batches.toLocaleString('pt-BR')} {estimate.batches===1?'lote':'lotes'} × {formatDurationMinutes(printTimeMinutes)} = {formatDurationMinutes(estimate.totalMinutes)} de impressão (HH:MM). Prazo de {estimate.days.toLocaleString('pt-BR')} {estimate.days===1?'dia útil':'dias úteis'}, considerando {hoursPerWorkday.toLocaleString('pt-BR')} {hoursPerWorkday===1?'hora':'horas'} por dia útil.</p>
-     :deadlineInputs.length>0
-      ?<p>Para calcular o prazo, preencha: {deadlineInputs.join(', ')}.</p>
-      :<p>Não foi possível estimar o prazo. Revise a quantidade e o tempo de impressão.</p>}
-    <p>{manualDeadline?'O prazo foi ajustado manualmente. Use “Usar prazo automático” para voltar a acompanhar a estimativa.':'Você pode ajustar o prazo para o cliente ou informar 0 para exibir “a combinar”.'}</p>
-   </div>
-   {errors.productionDays&&<p className="field-error" id="quote-deadline-error">{errors.productionDays}</p>}
-   {manualDeadline&&<button type="button" className="secondary" onClick={()=>{
-    setSheet(current=>({...current,productionDays:'0',quoteDeadlineManual:false}));
-    setStatus('Prazo automático do orçamento restaurado.');
-   }}>Usar prazo automático</button>}
-   <label className="wide-field" htmlFor="quote-notes">Observação (opcional)
-    <textarea id="quote-notes" className="quote-notes" rows={3} value={sheet.quoteNotes??''} onChange={event=>{
-     const value=event.target.value;
-     setSheet(current=>({...current,quoteNotes:value}));
-     setStatus('Observação do orçamento atualizada.');
-    }}/>
-   </label>
-   <label htmlFor="quote-photo">Foto do produto para o orçamento (opcional)
-    <input id="quote-photo" type="file" accept="image/jpeg,image/png,image/webp" disabled={quoteGenerating}
-     aria-describedby="quote-photo-help quote-photo-status" aria-invalid={Boolean(quotePhotoState.error)}
-     onChange={event=>{
-      const file=event.target.files?.[0];
-      event.target.value='';
-      if(file)void selectQuotePhoto(file);
-     }}/>
-   </label>
-   <p className="muted" id="quote-photo-help">JPG, PNG ou WebP, até 10 MB. A foto é usada neste PDF. Anexe novamente se reabrir a ficha.</p>
-   <div id="quote-photo-status" aria-live="polite">
-    {quotePhotoState.loading&&<p>Preparando a foto…</p>}
-    {quotePhotoState.error&&<p className="field-error">{quotePhotoState.error}</p>}
-   </div>
-   {/* oxlint-disable-next-line next/no-img-element -- shows a local image already resized for PDF export */}
-   {quotePhoto&&<img className="quote-photo-preview" src={quotePhoto.data} alt="Prévia da foto do orçamento"/>}
-   {(quotePhoto||quotePhotoState.error||quotePhotoState.loading)&&<button type="button" className="secondary" disabled={quoteGenerating} onClick={clearQuotePhoto}>Remover foto</button>}
-  </section>
-
-  <div className="calculator-layout"><section className="panel calculator-result" aria-live="polite"><p className="eyebrow">RESULTADO DA FICHA</p><h2>{sheet.name||'Seu produto'}</h2>{!result?<><p className="callout">Cálculo incompleto. Revise os campos indicados abaixo. Campo vazio não significa custo zero.</p><p>{Object.keys(errors).length} {Object.keys(errors).length===1?'campo precisa':'campos precisam'} de revisão.</p></>:<><div className="result-pair"><div><small>Custo por unidade</small><strong>{money(result.unit)}</strong></div><div><small>Preço mínimo para a margem desejada</small><strong>{money(result.suggested)}</strong></div></div><dl>{result.parts.map(([name,value])=><div key={name}><dt>{name}</dt><dd>{money(value)}</dd></div>)}<div><dt>Adicional único do orçamento (sem margem)</dt><dd>{money(result.quoteLotCost)}</dd></div><div><dt>Custo do lote</dt><dd>{money(result.batch)}</dd></div><div><dt>Tarifa fixa + frete por unidade</dt><dd>{money(result.expenses)}</dd></div>{result.price!==null&&<><div><dt>Preço informado</dt><dd>{money(result.price)}</dd></div><div><dt>Taxas no preço informado</dt><dd>{money(result.price*result.rates)}</dd></div><div><dt>Contribuição por unidade</dt><dd>{money(result.contribution!)}</dd></div><div><dt>Margem no preço informado</dt><dd>{result.actualMargin!.toLocaleString('pt-BR',{maximumFractionDigits:2})}%</dd></div></>}</dl>{result.contribution!==null&&result.contribution<0&&<p className="field-error">O preço informado não cobre os custos e as despesas desta ficha.</p>}<p className="footnote">Margem é a parcela da venda que sobra após os custos e taxas informados. A sugestão é arredondada para cima no centavo.</p></>}</section>
-
-   <div className="calculator-fields">
-    <section className="panel calculator-supplies"><h2>Insumos do lote</h2><p className="muted">Adicione quantos insumos forem necessários e informe o consumo total do lote.</p><label className="supply-picker">Adicionar insumo<select value="" onChange={event=>{addSupply(event.target.value);event.target.value=''}}><option value="">Selecione um insumo</option>{catalog.filter(supply=>supply.ativo&&!sheet.supplies.some(item=>item.supplyId===supply.id)).map(supply=><option key={supply.id} value={supply.id}>{supply.nome} · {money(costPerUnit(supply))}/{supply.unidade_medida}</option>)}</select></label>{sheet.supplies.length===0?<p className="callout">Nenhum insumo adicionado. Use a lista acima para incluir PLA, argolas, embalagens e outros itens.</p>:sheet.supplies.map((item,index)=><fieldset className="supply-use-card" key={item.supplyId}><legend>{item.name}</legend><p>{money(number(item.costPerUnit))} por {item.unit}</p><label>{item.quoteLot?'Quantidade para o orçamento inteiro':'Quantidade usada no lote de produção'} ({item.unit})<input inputMode="decimal" value={item.quantity} onChange={event=>changeSupplies(sheet.supplies.map((old,itemIndex)=>itemIndex===index?{...old,quantity:event.target.value}:old))} aria-invalid={!!errors[`s${index}quantity`]}/>{errors[`s${index}quantity`]&&<span className="field-error">{errors[`s${index}quantity`]}</span>}</label><button className="secondary" onClick={()=>changeSupplies(sheet.supplies.filter((_,itemIndex)=>itemIndex!==index))}>Remover insumo</button></fieldset>)}</section>
-
-    <section className="panel"><h2>Lote e impressão</h2><p className="muted">Selecione a impressora. A potência e os custos cadastrados serão usados automaticamente.</p><label className="printer-picker" htmlFor="printer-select">Impressora utilizada<select id="printer-select" value={sheet.printerId} onChange={event=>selectPrinter(event.target.value)} aria-invalid={!!errors.printerId}><option value="">Selecione a impressora</option>{sheet.printerId&&!printers.some(item=>item.id===sheet.printerId&&item.ativo)&&<option value={sheet.printerId}>{sheet.printerName} · configuração da ficha</option>}{printers.filter(printer=>printer.ativo).map(printer=><option key={printer.id} value={printer.id}>{printer.nome}</option>)}</select>{errors.printerId&&<span className="field-error">{errors.printerId}</span>}</label>{sheet.printerId&&<div className="printer-values"><span><small>Potência</small><strong>{number(sheet.printerWatts).toLocaleString('pt-BR')} W</strong></span><span><small>Energia</small><strong>{money(number(sheet.printerKwh))}/kWh</strong></span><span><small>Máquina</small><strong>{money(number(sheet.printerHourly))}/hora</strong></span></div>}<div className="fields">{field('batch','Peças produzidas no lote')}{field('hours','Impressão do lote (HH:MM)')}</div></section>
-
-    {groups.map(group=><section className="panel" key={group.title}><h2>{group.title}</h2><p className="muted">{group.hint}</p><div className="fields">{group.fields.map(([fieldName,label])=>field(fieldName,label))}</div>{group.title==='Trabalho'&&<p className="footnote">A reserva de perdas é aplicada aos insumos do lote de produção; insumos do orçamento inteiro são adicionados uma única vez, sem margem. Preço sugerido = (custo unitário + tarifa fixa + frete) ÷ (1 − taxas percentuais − margem desejada).</p>}</section>)}
-   </div>
-  </div>
-  <section className="panel simulation-library"><div className="section-title"><div><p className="eyebrow">HISTÓRICO DE CÁLCULOS</p><h2>Simulações salvas</h2><p className="muted">Busque, edite, atualize ou exclua uma ficha de cálculo.</p></div><span className="badge">{simulations.length}</span></div><label className="simulation-search" htmlFor="simulation-search"><Search size={17}/><span>Buscar simulação</span><input id="simulation-search" value={simulationSearch} onChange={event=>setSimulationSearch(event.target.value)} placeholder="Nome do produto"/></label>{simulationsLoading?<p className="muted">Carregando simulações…</p>:simulations.length===0?<p className="callout">Nenhuma simulação salva neste ambiente.</p>:<div className="simulation-list">{simulations.filter(item=>item.nome.toLocaleLowerCase('pt-BR').includes(simulationSearch.trim().toLocaleLowerCase('pt-BR'))).map(item=><article key={item.id}><div><strong>{item.nome}</strong><span><Clock3 size={14}/>{new Date(item.updated_at).toLocaleString('pt-BR')}</span></div><dl><div><dt>Custo unitário</dt><dd>{money(Number(item.result.unit))}</dd></div><div><dt>Preço sugerido</dt><dd>{money(Number(item.result.suggested))}</dd></div></dl><div className="simulation-actions"><button type="button" className="secondary" disabled={editingSimulationId===item.id||Boolean(deletingSimulationId)} onClick={()=>openSimulation(item)}><FolderOpen size={16}/>{editingSimulationId===item.id?'Em edição':'Editar cálculo'}</button><button type="button" className="simulation-delete" disabled={Boolean(deletingSimulationId)} onClick={()=>void deleteSimulation(item)}><Trash2 size={16}/>{deletingSimulationId===item.id?'Excluindo…':'Excluir'}</button></div></article>)}</div>}</section>
- </div>;
-}
-})<input id="quote-discount" inputMode="decimal" value={discountInput} onChange={event=>change('quoteDiscountValue',event.target.value)} placeholder="0" aria-invalid={Boolean(discountError)}/></label></div>{discountError&&<p className="field-error">{discountError}</p>}
-   {!quoteQuantityError&&!discountError&&quoteTotalCents!==null&&quoteUnitCents!==null&&<p aria-live="polite">{quoteQuantity.toLocaleString('pt-BR')} × {money(quoteUnitCents/100)}{quoteLotCents>0&&<> + {money(quoteLotCents/100)} (insumos do lote)</>} = <strong>{money(quoteTotalCents/100)}</strong></p>}
+   <div className="fields"><label>Tipo de desconto<select value={discountType} onChange={event=>change('quoteDiscountType',event.target.value)}><option value="value">Valor (R$)</option><option value="percent">Percentual (%)</option></select></label><label>Desconto ({discountType==='percent'?'%':'R$'})<input id="quote-discount" inputMode="decimal" value={discountInput} onChange={event=>change('quoteDiscountValue',event.target.value)} placeholder="0" aria-invalid={Boolean(discountError)}/></label></div>{discountError&&<p className="field-error">{discountError}</p>}
+   {!quoteQuantityError&&!discountError&&quoteTotalCents!==null&&quoteUnitCents!==null&&<p aria-live="polite">{quoteQuantity.toLocaleString('pt-BR')} × {money(quoteUnitCents/100)}{quoteLotCents>0&&<> + {money(quoteLotCents/100)} (insumos do lote)</>}{discountCents>0&&<> − {money(discountCents/100)} (desconto)</>} = <strong>{money(quoteTotalCents/100)}</strong></p>}
    <label htmlFor="quote-deadline">Prazo de produção em dias úteis (opcional)
     <input id="quote-deadline" inputMode="numeric" value={quoteDeadline} onChange={event=>{
      const value=event.target.value;
