@@ -1,13 +1,14 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
-import {Archive,Clock3,Eraser,FileText,FolderOpen,Save,Search,Trash2} from 'lucide-react';
+import {Archive,Box,Calculator,Clock3,Eraser,FileText,FolderOpen,Layers,Printer,Save,Search,Trash2} from 'lucide-react';
 import {blank,example,calculate,calculateGraphicQuote,quoteItemCents,normalizeSheet,number,printMinutes,formatPrintDuration,formatDurationMinutes,estimateQuoteProduction,defaultQuoteHoursPerWorkday,validQuoteHoursPerWorkday,type Sheet,type SupplyUse} from '@/lib/pricing';
 import {money} from '@/lib/demo';
 import {supabase} from '@/lib/supabase';
+import './pricing-workspace.css';
 
 type Unit='un'|'g'|'kg'|'ml'|'l'|'cm'|'m';
 type CatalogSupply={id:string;nome:string;valor_compra:number;quantidade_compra:number;unidade_medida:Unit;por_lote_orcamento:boolean;ativo:boolean};
-type CatalogPrinter={id:string;nome:string;potencia_watts:number;tarifa_energia_kwh:number;custo_maquina_hora:number;ativo:boolean};
+type CatalogPrinter={id:string;nome:string;categoria:'impressao_3d'|'grafica_rapida'|'outros'|null;potencia_watts:number;tarifa_energia_kwh:number;custo_maquina_hora:number;ativo:boolean};
 type CalculationResult=NonNullable<ReturnType<typeof calculate>['result']>;
 type CalculationSimulation={id:string;nome:string;sheet:Sheet;result:CalculationResult;created_at:string;updated_at:string};
 type PdfImage={data:string;width:number;height:number};
@@ -27,6 +28,11 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
  const draftKey=environment==='desenvolvimento'?`farm.productSheetDraft.${userId}.desenvolvimento`:`farm.productSheetDraft.${userId}`;
  const editingKey=`farm.productSheetEditingSimulation.${userId}.${environment}`;
  const [sheet,setSheet]=useState<Sheet>(blank);
+ const [activeTab,setActiveTab]=useState<'calculator'|'simulations'|'hybrid'>('calculator');
+ const [reviewAttempted,setReviewAttempted]=useState(false);
+ const [touched,setTouched]=useState<Record<string,boolean>>({});
+ const modeDraftKey=(mode:string)=>`${draftKey}.mode.${mode}`;
+ const modePhotos=useRef<Partial<Record<'3d'|'graphic',PdfImage|null>>>({});
  const [catalog,setCatalog]=useState<CatalogSupply[]>([]);
  const [printers,setPrinters]=useState<CatalogPrinter[]>([]);
  const [loaded,setLoaded]=useState(false);
@@ -45,6 +51,10 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
  const [deletingSimulationId,setDeletingSimulationId]=useState('');
  const graphic=sheet.mode==='graphic';
  const {errors,result}=calculate(sheet);
+ const showError=(field:string)=>Boolean(errors[field]&&(reviewAttempted||touched[field]));
+ const touch=(field:string)=>setTouched(current=>({...current,[field]:true}));
+ const busy=saving||simulationSaving||quoteGenerating;
+ const rankedPrinters=[...printers].sort((a,b)=>Number(b.categoria===(graphic?'grafica_rapida':'impressao_3d'))-Number(a.categoria===(graphic?'grafica_rapida':'impressao_3d')));
  const [quoteAttempted,setQuoteAttempted]=useState(false);
  const quoteQuantityInput=sheet.quoteQuantity??'';
  const quoteQuantity=/^\d+$/.test(quoteQuantityInput.trim())?Number(quoteQuantityInput):NaN;
@@ -83,7 +93,7 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
    const [sheetResult,suppliesResult,printersResult]=await Promise.all([
     supabase.from('farm_product_sheets').select('sheet').eq('id',userId).maybeSingle(),
     supabase.from('farm_supplies').select('id,nome,valor_compra,quantidade_compra,unidade_medida,por_lote_orcamento,ativo').order('nome'),
-    supabase.from('farm_printers').select('id,nome,potencia_watts,tarifa_energia_kwh,custo_maquina_hora,ativo').order('nome'),
+    supabase.from('farm_printers').select('id,nome,categoria,potencia_watts,tarifa_energia_kwh,custo_maquina_hora,ativo').order('nome'),
    ]);
    if(sheetResult.error)throw sheetResult.error;
    if(live){
@@ -115,11 +125,23 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
  }
 
  function selectMode(mode:'3d'|'graphic'){
-  if(mode===(graphic?'graphic':'3d'))return;
-  if((sheet.name.trim()||sheet.supplies.length||editingSimulationId)&&!window.confirm('Trocar modalidade inicia uma nova ficha. Salve a simulação atual antes de trocar, se precisar. Continuar?'))return;
-  clearQuotePhoto();setEditingSimulationId('');setSaved(false);setQuoteAttempted(false);
-  const next:Sheet=mode==='graphic'?{...structuredClone(blank),mode,batch:'',quoteQuantity:'',cutMinutes:'',designCost:'0',cutterId:'',cutterName:'',cutterWatts:'',cutterKwh:'',cutterHourly:'',commission:'10'}:{...structuredClone(blank),mode};
-  setSheet(next);setStatus('Modalidade alterada. Preencha a nova ficha.');
+  const currentMode=graphic?'graphic':'3d';
+  if(mode===currentMode)return;
+  try{
+   if(saved)sessionStorage.removeItem(modeDraftKey(currentMode));
+   else sessionStorage.setItem(modeDraftKey(currentMode),JSON.stringify({sheet,editingSimulationId}));
+   modePhotos.current[currentMode]=quotePhoto;
+   const raw=sessionStorage.getItem(modeDraftKey(mode));
+   const stored=raw?JSON.parse(raw):null;
+   const restored=normalizeSheet(stored?.sheet);
+   const next:Sheet=restored&&((restored.mode==='graphic'?'graphic':'3d')===mode)?restored:mode==='graphic'?{...structuredClone(blank),mode,batch:'',quoteQuantity:'',cutMinutes:'',designCost:'0',cutterId:'',cutterName:'',cutterWatts:'',cutterKwh:'',cutterHourly:'',commission:'10'}:{...structuredClone(blank),mode};
+   const nextEditing=typeof stored?.editingSimulationId==='string'&&restored?stored.editingSimulationId:'';
+   clearQuotePhoto();setQuotePhoto(modePhotos.current[mode]??null);
+   setEditingSimulationId(nextEditing);setSaved(false);setQuoteAttempted(false);setReviewAttempted(false);setTouched({});
+   setSheet(next);sessionStorage.setItem(draftKey,JSON.stringify(next));if(nextEditing)sessionStorage.setItem(editingKey,nextEditing);else sessionStorage.removeItem(editingKey);
+   sessionStorage.removeItem(modeDraftKey(mode));
+   setStatus(restored?'Rascunho da modalidade recuperado.':'Nova ficha. O rascunho da modalidade anterior foi preservado.');
+  }catch{setStatus('Não foi possível trocar a modalidade sem preservar a ficha. Tente novamente.')}
  }
  function selectCutter(id:string){
   const cutter=printers.find(item=>item.id===id&&item.ativo);
@@ -159,6 +181,8 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
  }
 
  function loadExample(){
+  if(!window.confirm('Substituir a ficha atual pelos dados de exemplo?'))return;
+  setReviewAttempted(false);setTouched({});setQuoteAttempted(false);
   clearQuotePhoto();
   const sample:Sheet=graphic?{...structuredClone(blank),mode:'graphic',name:'Etiquetas adesivas (exemplo)',batch:'36',quoteQuantity:'150',hours:'0.05',printDuration:'00:03',cutMinutes:'5',designCost:'0',minutes:'5',labor:'30',loss:'10',commission:'10',margin:'40'}:structuredClone(example);
   const printer=graphic?printers.find(p=>p.ativo&&/vi[uú]va|l1250/i.test(p.nome)):printers[0];
@@ -196,6 +220,8 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
  function openSimulation(simulation:CalculationSimulation){
   const restored=normalizeSheet(simulation.sheet);
   if(!restored){setStatus('Esta simulação não possui uma ficha válida.');return}
+  if(!saved&&!window.confirm('Abrir esta simulação no lugar do rascunho atual?'))return;
+  setActiveTab('calculator');setReviewAttempted(false);setTouched({});setQuoteAttempted(false);
   clearQuotePhoto();
   setSheet(restored);setSaved(false);setEditingSimulationId(simulation.id);sessionStorage.setItem(draftKey,JSON.stringify(restored));sessionStorage.setItem(editingKey,simulation.id);setStatus(`Cálculo “${simulation.nome}” aberto para edição. Altere os dados e clique em Salvar alterações.`);window.scrollTo({top:0,behavior:'smooth'});
  }
@@ -222,19 +248,28 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
   const {error:productError}=await supabase.from('farm_portfolio_products').insert({airtable_record_id:id,nome:sheet.name.trim(),categoria:null,categoria_id:null,preco_venda:price,tempo_producao_h:graphic?number(sheet.hours)+number(sheet.cutMinutes??'')/60:number(sheet.hours),estoque:0,ativo:true,observacoes:notes,exibir_portfolio:false,foto_urls:[]});
   if(productError){setStatus('A ficha foi salva, mas o produto não pôde ser criado no Portfólio. Tente novamente.');setSaving(false);return}
   const calculationSaved=await archiveSimulation('product');
-  localStorage.removeItem(key);sessionStorage.removeItem(draftKey);sessionStorage.removeItem(editingKey);setEditingSimulationId('');setSaved(true);setStatus(calculationSaved?'Produto salvo e cálculo arquivado. O produto foi criado no Portfólio como não publicado e no Estoque com saldo zero.':'Produto criado no Portfólio e no Estoque, mas o cálculo não pôde ser arquivado.');setSaving(false);
+  localStorage.removeItem(key);sessionStorage.removeItem(draftKey);sessionStorage.removeItem(modeDraftKey(graphic?'graphic':'3d'));sessionStorage.removeItem(editingKey);setEditingSimulationId('');setSaved(true);setStatus(calculationSaved?'Produto salvo e cálculo arquivado. O produto foi criado no Portfólio como não publicado e no Estoque com saldo zero.':'Produto criado no Portfólio e no Estoque, mas o cálculo não pôde ser arquivado.');setSaving(false);
  }
 
  async function clearSheet(){
-  if(saving)return;
+  if(saving||!window.confirm('Limpar os dados da modalidade atual? O rascunho da outra modalidade será preservado.'))return;
+  setReviewAttempted(false);setTouched({});setQuoteAttempted(false);
   clearQuotePhoto();
   setSaving(true);const cleared:Sheet=graphic?{...structuredClone(blank),mode:'graphic',cutMinutes:'',designCost:'0',commission:'10'}:structuredClone(blank);setSheet(cleared);setSaved(false);setEditingSimulationId('');localStorage.removeItem(key);sessionStorage.setItem(draftKey,JSON.stringify(cleared));sessionStorage.removeItem(editingKey);
   const {error}=graphic&&environment==='desenvolvimento'?{error:null}:await supabase.from('farm_product_sheets').upsert({id:userId,sheet:cleared,updated_at:new Date().toISOString()},{onConflict:'id'});
   setStatus(error?'A tela foi limpa, mas a ficha anterior pode reaparecer ao entrar novamente. Nenhum produto foi criado.':'Calculadora limpa. Nenhum produto foi criado no Portfólio.');setSaving(false);
  }
 
+ function validateCalculation(){
+  setReviewAttempted(true);
+  if(result)return true;
+  setStatus('Revise os campos destacados para concluir a precificação.');
+  window.setTimeout(()=>{const invalid=document.querySelector<HTMLElement>('#pricing-calculator [aria-invalid="true"]');invalid?.scrollIntoView({block:'center',behavior:'smooth'});invalid?.focus({preventScroll:true})},0);
+  return false;
+ }
  async function generateQuote(){
   if(quoteGenerating)return;
+  setQuoteAttempted(true);setReviewAttempted(true);
   if(quotePhotoState.loading){
    setStatus('Aguarde a foto terminar de carregar para gerar o orçamento.');
    return;
@@ -261,7 +296,7 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
    const pending=Object.keys(errors).length;
    setStatus(`Para gerar o orçamento, revise ${pending} ${pending===1?'campo indicado':'campos indicados'} na calculadora.`);
    window.setTimeout(()=>{
-    const firstInvalid=document.querySelector<HTMLElement>('[aria-invalid="true"]');
+    const firstInvalid=document.querySelector<HTMLElement>('#pricing-calculator [aria-invalid="true"]');
     firstInvalid?.scrollIntoView({behavior:'smooth',block:'center'});
     firstInvalid?.focus({preventScroll:true});
    },0);
@@ -343,19 +378,19 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
    <input id={`field-${k}`} inputMode={isPrintDuration?'text':'decimal'}
     placeholder={isPrintDuration?'Ex.: 04:54':undefined}
     value={isPrintDuration?printDuration:String(sheet[k as keyof Sheet]??'')}
-    onChange={event=>update(event.target.value)} aria-invalid={!!errors[k]}
-    aria-describedby={errors[k]?`error-${k}`:undefined}/>
-   {errors[k]&&<span className="field-error" id={`error-${k}`}>{errors[k]}</span>}
+    onChange={event=>update(event.target.value)} onBlur={()=>touch(k)} aria-invalid={showError(k)}
+    aria-describedby={showError(k)?`error-${k}`:undefined}/>
+   {showError(k)&&<span className="field-error" id={`error-${k}`}>{errors[k]}</span>}
   </label>
  }
 
- return <div className="product-sheet">
-  <section className="panel"><div className="section-title"><div><h2>Ficha do seu produto</h2><p className="muted">Preencha os dados para calcular o custo e o preço sugerido.</p></div><span className="badge">{saved?'Produto criado':editingSimulationId?'Editando cálculo':'Rascunho'}</span></div><p className="callout">{editingSimulationId?'Você está alterando um cálculo do histórico. Salve as alterações para atualizar o mesmo registro, sem criar uma cópia.':'Você pode arquivar somente a simulação, gerar um orçamento ou salvar o produto. Ao salvar o produto, o cálculo também será arquivado automaticamente.'}</p><div className="actions"><button disabled={!loaded||!result||saving||saved||simulationSaving||quoteGenerating||(graphic&&environment==='desenvolvimento')} onClick={()=>void saveProduct()}><Save size={17}/>{saving?'Salvando…':saved?'Produto salvo':'Salvar produto'}</button><button className="secondary" disabled={!loaded||!result||saving||simulationSaving||quoteGenerating} onClick={()=>void saveSimulation()}><Archive size={17}/>{simulationSaving?'Salvando…':editingSimulationId?'Salvar alterações':'Salvar simulação'}</button>{editingSimulationId&&<button className="secondary" disabled={saving||simulationSaving||quoteGenerating} onClick={cancelSimulationEditing}>Cancelar edição</button>}<button className="secondary" disabled={!loaded||saving||simulationSaving||quoteGenerating} onClick={()=>void generateQuote()}><FileText size={17}/>{quoteGenerating?'Gerando…':'Gerar orçamento'}</button><button className="secondary" disabled={!loaded||saving||simulationSaving||quoteGenerating} onClick={()=>void clearSheet()}><Eraser size={17}/> Limpar</button><button className="secondary" disabled={saving||simulationSaving||quoteGenerating} onClick={loadExample}>Preencher exemplo</button></div><output className="notice">{status}</output><label htmlFor="product-name">Nome do produto<input id="product-name" value={sheet.name} onChange={event=>change('name',event.target.value)} aria-invalid={!!errors.name} aria-describedby={errors.name?'name-error':undefined}/>{errors.name&&<span className="field-error" id="name-error">{errors.name}</span>}</label></section>
-
-  <section className="panel"><label htmlFor="pricing-mode">Modalidade de precificação<select id="pricing-mode" value={graphic?'graphic':'3d'} disabled={!loaded||saving||simulationSaving||quoteGenerating} onChange={event=>selectMode(event.target.value==='graphic'?'graphic':'3d')}><option value="3d">Impressão 3D</option><option value="graphic">Gráfica e personalizados</option></select></label>{graphic&&<p className="muted">Cálculo por folha A4 com impressão e recorte, insumos, perdas, trabalho e arte. Na homologação, salve simulações sem criar produtos no catálogo compartilhado.</p>}</section>
-   <section className="panel">
-   <h2>Orçamento</h2>
-   <label htmlFor="quote-quantity">{graphic?'Quantidade de etiquetas no orçamento':'Quantidade de peças no orçamento'}
+ return <div className="product-sheet pricing-workspace">
+ <div className="pricing-toolbar"><nav className="pricing-tabs" aria-label="Precificação">{([['calculator','Calculadora',Calculator],['simulations','Simulações',Archive],['hybrid','Orçamento híbrido',Layers]] as const).map(([id,label,Icon])=><button type="button" key={id} className={activeTab===id?'pricing-tab-active':'secondary'} aria-current={activeTab===id?'page':undefined} onClick={()=>setActiveTab(id)}><Icon size={18}/>{label}</button>)}</nav>{activeTab==='calculator'&&<span className="badge">{saved?'Produto criado':editingSimulationId?'Editando cálculo':'Rascunho'}</span>}</div>
+ <div id="pricing-calculator" hidden={activeTab!=='calculator'}>
+ <div className="pricing-heading"><div><h2>Ficha de precificação</h2><p className="muted">Rascunhos ficam neste navegador. Salve a simulação para guardar a ficha na conta.</p></div><div className="pricing-utilities"><button type="button" className="secondary" disabled={!loaded||busy} onClick={loadExample}>Preencher exemplo</button><button type="button" className="secondary" disabled={!loaded||busy} onClick={()=>void clearSheet()}><Eraser size={16}/>Limpar</button></div></div>
+ <div className="calculator-layout pricing-layout"><div className="calculator-fields pricing-inputs">
+ <section className="panel pricing-mode"><h2>Modalidade de precificação</h2><div className="pricing-mode-options" role="group" aria-label="Modalidade de precificação"><button type="button" className={graphic?'secondary':'pricing-mode-active'} aria-pressed={!graphic} disabled={!loaded||busy} onClick={()=>selectMode('3d')}><Box size={25}/><span><strong>Impressão 3D</strong><small>Produção por lote</small></span></button><button type="button" className={graphic?'pricing-mode-active':'secondary'} aria-pressed={graphic} disabled={!loaded||busy} onClick={()=>selectMode('graphic')}><Printer size={25}/><span><strong>Gráfica Rápida</strong><small>Produção por folha A4</small></span></button></div></section>
+ <section className="panel"><h2>Identificação do produto</h2><label htmlFor="product-name">Nome do produto<input id="product-name" placeholder={graphic?'Ex.: Etiquetas escolares':'Ex.: Chaveiro personalizado'} value={sheet.name} onChange={event=>change('name',event.target.value)} onBlur={()=>touch('name')} aria-invalid={showError('name')} aria-describedby={showError('name')?'name-error':undefined}/>{showError('name')&&<span className="field-error" id="name-error">{errors.name}</span>}</label><div className="fields pricing-quantity"><div>   <label htmlFor="quote-quantity">{graphic?'Quantidade de etiquetas no orçamento':'Quantidade de peças no orçamento'}
     <input id="quote-quantity" inputMode="numeric" value={quoteQuantityInput}
      onChange={event=>{
       const value=event.target.value;
@@ -367,15 +402,29 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
    </label>
    <p className="muted" id="quote-quantity-help">{graphic?'Informe o total solicitado. O custo cobre todas as folhas necessárias, inclusive folhas parciais.':'Informe o total de peças solicitado pelo cliente. As peças por lote são usadas para calcular o custo unitário.'}</p>
    {quoteAttempted&&quoteQuantityError&&<p className="field-error" id="quote-quantity-error">{quoteQuantityError}</p>}
+</div><div>{field('batch',graphic?'Etiquetas por folha A4':'Peças produzidas no lote')}</div></div></section>
+ <section className="panel"><h2>Equipamentos e impressão</h2><p className="muted">Selecione a impressora. A potência e os custos cadastrados serão usados automaticamente.</p><label className="printer-picker" htmlFor="printer-select">Impressora utilizada<select id="printer-select" value={sheet.printerId} onChange={event=>selectPrinter(event.target.value)} onBlur={()=>touch('printerId')} aria-invalid={showError('printerId')}><option value="">Selecione a impressora</option>{sheet.printerId&&!printers.some(item=>item.id===sheet.printerId&&item.ativo)&&<option value={sheet.printerId}>{sheet.printerName} · configuração da ficha</option>}{rankedPrinters.filter(printer=>printer.ativo).map(printer=><option key={printer.id} value={printer.id}>{printer.nome}</option>)}</select>{showError('printerId')&&<span className="field-error">{errors.printerId}</span>}</label>{sheet.printerId&&<div className="printer-values"><span><small>Potência</small><strong>{number(sheet.printerWatts).toLocaleString('pt-BR')} W</strong></span><span><small>Energia</small><strong>{money(number(sheet.printerKwh))}/kWh</strong></span><span><small>Máquina</small><strong>{money(number(sheet.printerHourly))}/hora</strong></span></div>}<div className="fields">{field('hours',graphic?'Impressão por folha (HH:MM)':'Impressão do lote (HH:MM)')}</div></section>
+
+    
+ {graphic&&<section className="panel"><h2>Recorte e criação</h2><label htmlFor="cutter-select">Máquina de recorte<select id="cutter-select" value={sheet.cutterId??''} onChange={event=>selectCutter(event.target.value)} onBlur={()=>touch('cutterId')} aria-invalid={showError('cutterId')}><option value="">Selecione a máquina de recorte</option>{sheet.cutterId&&!printers.some(item=>item.id===sheet.cutterId&&item.ativo)&&<option value={sheet.cutterId}>{sheet.cutterName} · configuração da ficha</option>}{rankedPrinters.filter(item=>item.ativo&&item.id!==sheet.printerId).map(item=><option key={item.id} value={item.id}>{item.nome}</option>)}</select>{showError('cutterId')&&<span className="field-error">{errors.cutterId}</span>}</label>{sheet.cutterId&&<p className="muted">{sheet.cutterWatts} W · {money(number(sheet.cutterKwh??''))}/kWh · {money(number(sheet.cutterHourly??''))}/hora</p>}<div className="fields">{field('cutMinutes','Recorte por folha (minutos)')}{field('designCost','Custo da arte para o pedido inteiro (R$)')}</div></section>}
+     
+ <section className="panel calculator-supplies"><h2>{graphic?'Insumos por folha A4':'Insumos do lote'}</h2><p className="muted">{graphic?'Informe o adesivo, tinta, desgaste da lâmina e base de corte e outros insumos consumidos por folha. Insumos marcados por orçamento são cobrados apenas uma vez.':'Adicione quantos insumos forem necessários e informe o consumo total do lote.'}</p>{showError('supplies')&&<p className="field-error">{errors.supplies}</p>}<label className="supply-picker">Adicionar insumo<select value="" onChange={event=>{addSupply(event.target.value);event.target.value=''}}><option value="">Selecione um insumo</option>{catalog.filter(supply=>supply.ativo&&!sheet.supplies.some(item=>item.supplyId===supply.id)).map(supply=><option key={supply.id} value={supply.id}>{supply.nome} · {money(costPerUnit(supply))}/{supply.unidade_medida}</option>)}</select></label>{sheet.supplies.length===0?<p className="callout">Nenhum insumo adicionado. Selecione os materiais consumidos na produção.</p>:sheet.supplies.map((item,index)=><fieldset className="supply-use-card" key={item.supplyId}><legend>{item.name}</legend><p>{money(number(item.costPerUnit))} por {item.unit}</p><label>{item.quoteLot?'Quantidade para o orçamento inteiro':(graphic?'Quantidade usada por folha A4':'Quantidade usada no lote de produção')} ({item.unit})<input inputMode="decimal" value={item.quantity} onChange={event=>changeSupplies(sheet.supplies.map((old,itemIndex)=>itemIndex===index?{...old,quantity:event.target.value}:old))} onBlur={()=>touch(`s${index}quantity`)} aria-invalid={showError(`s${index}quantity`)}/>{showError(`s${index}quantity`)&&<span className="field-error">{errors[`s${index}quantity`]}</span>}</label><button className="secondary" onClick={()=>changeSupplies(sheet.supplies.filter((_,itemIndex)=>itemIndex!==index))}>Remover insumo</button></fieldset>)}</section>
+
+    
+ {groups.map(group=><section className="panel" key={group.title}><h2>{group.title==='Trabalho'?'Mão de obra e perdas':'Margem e taxas comerciais'}</h2><p className="muted">{group.hint}</p><div className="fields">{group.fields.map(([fieldName,label])=>field(fieldName,graphic&&fieldName==='minutes'?'Trabalho manual por folha (minutos)':graphic&&fieldName==='loss'?'Reserva de perdas da produção (%)':label))}</div>{group.title==='Trabalho'&&<p className="footnote">{graphic?'A reserva de perdas incide sobre os custos de produção de cada folha. A arte é cobrada uma vez com margem; insumos do orçamento inteiro são adicionados uma vez sem margem.':'A reserva de perdas é aplicada aos insumos do lote de produção; insumos do orçamento inteiro são adicionados uma única vez, sem margem.'} Preço sugerido = (custo unitário + tarifa fixa + frete) ÷ (1 − taxas percentuais − margem desejada).</p>}</section>)}
+ </div>
+ <section className="panel calculator-result" aria-live="polite"><p className="eyebrow">RESULTADO DA FICHA</p><h2>{sheet.name||'Seu produto'}</h2>{!result?<><p className="muted">Os resultados aparecem automaticamente ao preencher os custos.</p>{reviewAttempted&&<p className="field-error">{Object.keys(errors).length} {Object.keys(errors).length===1?'campo precisa':'campos precisam'} de revisão.</p>}</>:<><div className="result-pair"><div><small>Custo por unidade</small><strong>{money(result.unit)}</strong></div><div><small>{graphic?'Preço unitário com folha cheia (sem arte)':'Preço mínimo para a margem desejada'}</small><strong>{money(result.suggested)}</strong></div></div>{quoteTotalCents!==null&&!discountError&&<div className="pricing-total"><small>Total do orçamento</small><strong>{money(quoteTotalCents/100)}</strong>{graphic&&graphicQuote&&<span>Custo total: {money(graphicQuote.cost)} · {graphicQuote.sheets} folha(s)</span>}</div>}<details className="pricing-breakdown"><summary>Detalhamento dos custos e margens</summary><dl>{result.parts.map(([name,value])=><div key={name}><dt>{name}</dt><dd>{money(value)}</dd></div>)}<div><dt>Adicional único do orçamento (sem margem)</dt><dd>{money(result.quoteLotCost)}</dd></div><div><dt>{graphic?'Custo por folha A4':'Custo do lote'}</dt><dd>{money(result.batch)}</dd></div><div><dt>Tarifa fixa + frete por unidade</dt><dd>{money(result.expenses)}</dd></div>{result.price!==null&&<><div><dt>Preço informado</dt><dd>{money(result.price)}</dd></div><div><dt>Taxas no preço informado</dt><dd>{money(result.price*result.rates)}</dd></div><div><dt>Contribuição por unidade</dt><dd>{money(result.contribution!)}</dd></div><div><dt>Margem no preço informado</dt><dd>{result.actualMargin!.toLocaleString('pt-BR',{maximumFractionDigits:2})}%</dd></div></>}</dl></details>{result.contribution!==null&&result.contribution<0&&<p className="field-error">O preço informado não cobre os custos e as despesas desta ficha.</p>}<p className="footnote">Margem é a parcela da venda que sobra após os custos e taxas informados. A sugestão é arredondada para cima no centavo.</p></>}</section>
+ <div className="pricing-finalization">   <section className="panel">
+   <h2>Condições do orçamento</h2><p className="muted">Revise o desconto, prazo e informações do PDF antes de finalizar.</p>
    <label htmlFor="quote-hours-per-workday">{graphic?'Horas disponíveis de produção por dia útil':'Horas de impressão por dia útil'}
     <input id="quote-hours-per-workday" inputMode="decimal" value={hoursPerWorkdayInput} onChange={event=>{
      const value=event.target.value;
      setSheet(current=>({...current,quoteHoursPerWorkday:value}));
      setStatus('Horas disponíveis por dia útil atualizadas.');
-    }} aria-invalid={!hasValidWorkday} aria-describedby="quote-hours-per-workday-help"/>
+    }} aria-invalid={quoteAttempted&&!hasValidWorkday} aria-describedby="quote-hours-per-workday-help"/>
    </label>
-   <p className={hasValidWorkday?'muted':'field-error'} id="quote-hours-per-workday-help">Informe mais de 0 e até 24 horas. Esse valor é usado para estimar o prazo.</p>
-   <div className="fields"><label>Tipo de desconto<select value={discountType} onChange={event=>change('quoteDiscountType',event.target.value)}><option value="value">Valor (R$)</option><option value="percent">Percentual (%)</option></select></label><label>Desconto ({discountType==='percent'?'%':'R$'})<input id="quote-discount" inputMode="decimal" value={discountInput} onChange={event=>change('quoteDiscountValue',event.target.value)} placeholder="0" aria-invalid={Boolean(discountError)}/></label></div>{discountError&&<p className="field-error">{discountError}</p>}
+   <p className={hasValidWorkday||!quoteAttempted?'muted':'field-error'} id="quote-hours-per-workday-help">Informe mais de 0 e até 24 horas. Esse valor é usado para estimar o prazo.</p>
+   <div className="fields"><label>Tipo de desconto<select value={discountType} onChange={event=>change('quoteDiscountType',event.target.value)}><option value="value">Valor (R$)</option><option value="percent">Percentual (%)</option></select></label><label>Desconto ({discountType==='percent'?'%':'R$'})<input id="quote-discount" inputMode="decimal" value={discountInput} onChange={event=>change('quoteDiscountValue',event.target.value)} placeholder="0" aria-invalid={quoteAttempted&&Boolean(discountError)}/></label></div>{quoteAttempted&&discountError&&<p className="field-error">{discountError}</p>}
    {!quoteQuantityError&&!discountError&&quoteTotalCents!==null&&quoteUnitCents!==null&&<p aria-live="polite">{graphic?<>Subtotal de {money((quoteSubtotalCents??0)/100)} para {graphicQuote?.sheets} folha(s)</>:<>{quoteQuantity.toLocaleString('pt-BR')} × {money(quoteUnitCents/100)}{quoteLotCents>0&&<> + {money(quoteLotCents/100)} (insumos do lote)</>}</>}{discountCents>0&&<> − {money(discountCents/100)} (desconto)</>} = <strong>{money(quoteTotalCents/100)}</strong></p>}
    {graphic&&graphicQuote&&quoteTotalCents!==null&&!discountError&&<div className="callout" aria-live="polite"><strong>{graphicQuote.sheets} folha(s) A4 · {graphicQuote.capacity} etiquetas de capacidade</strong><p>Custo total: {money(graphicQuote.cost)} · Arte: {money(graphicQuote.design)}</p><p>Preço sugerido do pedido: {money(graphicQuote.suggestedCents/100)}</p><p>Valor por etiqueta após desconto: {money(quoteTotalCents/100/quoteQuantity)}</p><p>Lucro estimado após taxas e desconto: {money(quoteTotalCents/100*(1-(result?.rates??0))-graphicQuote.cost)}</p>{quoteTotalCents/100*(1-(result?.rates??0))<graphicQuote.cost&&<p className="field-error">O valor final não cobre os custos informados.</p>}</div>}
    <label htmlFor="quote-deadline">Prazo de produção em dias úteis (opcional)
@@ -383,7 +432,7 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
      const value=event.target.value;
      setSheet(current=>({...current,productionDays:value,quoteDeadlineManual:true}));
      setStatus('Prazo do orçamento atualizado.');
-    }} aria-invalid={Boolean(errors.productionDays)} aria-describedby={errors.productionDays?'quote-deadline-help quote-deadline-error':'quote-deadline-help'}/>
+    }} aria-invalid={showError('productionDays')} aria-describedby={errors.productionDays?'quote-deadline-help quote-deadline-error':'quote-deadline-help'}/>
    </label>
    <div className="muted" id="quote-deadline-help" aria-live="polite">
     {estimate
@@ -393,7 +442,7 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
       :<p>Não foi possível estimar o prazo. Revise a quantidade e o tempo de impressão.</p>}
     <p>{manualDeadline?'O prazo foi ajustado manualmente. Use “Usar prazo automático” para voltar a acompanhar a estimativa.':'Você pode ajustar o prazo para o cliente ou informar 0 para exibir “a combinar”.'}</p>
    </div>
-   {errors.productionDays&&<p className="field-error" id="quote-deadline-error">{errors.productionDays}</p>}
+   {showError('productionDays')&&<p className="field-error" id="quote-deadline-error">{errors.productionDays}</p>}
    {manualDeadline&&<button type="button" className="secondary" onClick={()=>{
     setSheet(current=>({...current,productionDays:'0',quoteDeadlineManual:false}));
     setStatus('Prazo automático do orçamento restaurado.');
@@ -424,19 +473,10 @@ export default function ProductSheet({userId,catalogVersion=0}:{userId:string;ca
    {(quotePhoto||quotePhotoState.error||quotePhotoState.loading)&&<button type="button" className="secondary" disabled={quoteGenerating} onClick={clearQuotePhoto}>Remover foto</button>}
   </section>
 
-  <div className="calculator-layout"><section className="panel calculator-result" aria-live="polite"><p className="eyebrow">RESULTADO DA FICHA</p><h2>{sheet.name||'Seu produto'}</h2>{!result?<><p className="callout">Cálculo incompleto. Revise os campos indicados abaixo. Campo vazio não significa custo zero.</p><p>{Object.keys(errors).length} {Object.keys(errors).length===1?'campo precisa':'campos precisam'} de revisão.</p></>:<><div className="result-pair"><div><small>Custo por unidade</small><strong>{money(result.unit)}</strong></div><div><small>{graphic?'Preço unitário com folha cheia (sem arte)':'Preço mínimo para a margem desejada'}</small><strong>{money(result.suggested)}</strong></div></div><dl>{result.parts.map(([name,value])=><div key={name}><dt>{name}</dt><dd>{money(value)}</dd></div>)}<div><dt>Adicional único do orçamento (sem margem)</dt><dd>{money(result.quoteLotCost)}</dd></div><div><dt>{graphic?'Custo por folha A4':'Custo do lote'}</dt><dd>{money(result.batch)}</dd></div><div><dt>Tarifa fixa + frete por unidade</dt><dd>{money(result.expenses)}</dd></div>{result.price!==null&&<><div><dt>Preço informado</dt><dd>{money(result.price)}</dd></div><div><dt>Taxas no preço informado</dt><dd>{money(result.price*result.rates)}</dd></div><div><dt>Contribuição por unidade</dt><dd>{money(result.contribution!)}</dd></div><div><dt>Margem no preço informado</dt><dd>{result.actualMargin!.toLocaleString('pt-BR',{maximumFractionDigits:2})}%</dd></div></>}</dl>{result.contribution!==null&&result.contribution<0&&<p className="field-error">O preço informado não cobre os custos e as despesas desta ficha.</p>}<p className="footnote">Margem é a parcela da venda que sobra após os custos e taxas informados. A sugestão é arredondada para cima no centavo.</p></>}</section>
-
-   <div className="calculator-fields">
-    <section className="panel calculator-supplies"><h2>{graphic?'Insumos por folha A4':'Insumos do lote'}</h2><p className="muted">{graphic?'Informe o adesivo, tinta, desgaste da lâmina e base de corte e outros insumos consumidos por folha. Insumos marcados por orçamento são cobrados apenas uma vez.':'Adicione quantos insumos forem necessários e informe o consumo total do lote.'}</p>{errors.supplies&&<p className="field-error">{errors.supplies}</p>}<label className="supply-picker">Adicionar insumo<select value="" onChange={event=>{addSupply(event.target.value);event.target.value=''}}><option value="">Selecione um insumo</option>{catalog.filter(supply=>supply.ativo&&!sheet.supplies.some(item=>item.supplyId===supply.id)).map(supply=><option key={supply.id} value={supply.id}>{supply.nome} · {money(costPerUnit(supply))}/{supply.unidade_medida}</option>)}</select></label>{sheet.supplies.length===0?<p className="callout">Nenhum insumo adicionado. Use a lista acima para incluir PLA, argolas, embalagens e outros itens.</p>:sheet.supplies.map((item,index)=><fieldset className="supply-use-card" key={item.supplyId}><legend>{item.name}</legend><p>{money(number(item.costPerUnit))} por {item.unit}</p><label>{item.quoteLot?'Quantidade para o orçamento inteiro':(graphic?'Quantidade usada por folha A4':'Quantidade usada no lote de produção')} ({item.unit})<input inputMode="decimal" value={item.quantity} onChange={event=>changeSupplies(sheet.supplies.map((old,itemIndex)=>itemIndex===index?{...old,quantity:event.target.value}:old))} aria-invalid={!!errors[`s${index}quantity`]}/>{errors[`s${index}quantity`]&&<span className="field-error">{errors[`s${index}quantity`]}</span>}</label><button className="secondary" onClick={()=>changeSupplies(sheet.supplies.filter((_,itemIndex)=>itemIndex!==index))}>Remover insumo</button></fieldset>)}</section>
-
-    <section className="panel"><h2>{graphic?'Folha A4 e impressão':'Lote e impressão'}</h2><p className="muted">Selecione a impressora. A potência e os custos cadastrados serão usados automaticamente.</p><label className="printer-picker" htmlFor="printer-select">Impressora utilizada<select id="printer-select" value={sheet.printerId} onChange={event=>selectPrinter(event.target.value)} aria-invalid={!!errors.printerId}><option value="">Selecione a impressora</option>{sheet.printerId&&!printers.some(item=>item.id===sheet.printerId&&item.ativo)&&<option value={sheet.printerId}>{sheet.printerName} · configuração da ficha</option>}{printers.filter(printer=>printer.ativo).map(printer=><option key={printer.id} value={printer.id}>{printer.nome}</option>)}</select>{errors.printerId&&<span className="field-error">{errors.printerId}</span>}</label>{sheet.printerId&&<div className="printer-values"><span><small>Potência</small><strong>{number(sheet.printerWatts).toLocaleString('pt-BR')} W</strong></span><span><small>Energia</small><strong>{money(number(sheet.printerKwh))}/kWh</strong></span><span><small>Máquina</small><strong>{money(number(sheet.printerHourly))}/hora</strong></span></div>}<div className="fields">{field('batch',graphic?'Etiquetas por folha A4':'Peças produzidas no lote')}{field('hours',graphic?'Impressão por folha (HH:MM)':'Impressão do lote (HH:MM)')}</div></section>
-
-    {graphic&&<section className="panel"><h2>Recorte e criação</h2><label htmlFor="cutter-select">Máquina de recorte<select id="cutter-select" value={sheet.cutterId??''} onChange={event=>selectCutter(event.target.value)} aria-invalid={!!errors.cutterId}><option value="">Selecione a máquina de recorte</option>{sheet.cutterId&&!printers.some(item=>item.id===sheet.cutterId&&item.ativo)&&<option value={sheet.cutterId}>{sheet.cutterName} · configuração da ficha</option>}{printers.filter(item=>item.ativo&&item.id!==sheet.printerId).map(item=><option key={item.id} value={item.id}>{item.nome}</option>)}</select>{errors.cutterId&&<span className="field-error">{errors.cutterId}</span>}</label>{sheet.cutterId&&<p className="muted">{sheet.cutterWatts} W · {money(number(sheet.cutterKwh??''))}/kWh · {money(number(sheet.cutterHourly??''))}/hora</p>}<div className="fields">{field('cutMinutes','Recorte por folha (minutos)')}{field('designCost','Custo da arte para o pedido inteiro (R$)')}</div></section>}
-     {groups.map(group=><section className="panel" key={group.title}><h2>{group.title}</h2><p className="muted">{group.hint}</p><div className="fields">{group.fields.map(([fieldName,label])=>field(fieldName,graphic&&fieldName==='minutes'?'Trabalho manual por folha (minutos)':graphic&&fieldName==='loss'?'Reserva de perdas da produção (%)':label))}</div>{group.title==='Trabalho'&&<p className="footnote">{graphic?'A reserva de perdas incide sobre os custos de produção de cada folha. A arte é cobrada uma vez com margem; insumos do orçamento inteiro são adicionados uma vez sem margem.':'A reserva de perdas é aplicada aos insumos do lote de produção; insumos do orçamento inteiro são adicionados uma única vez, sem margem.'} Preço sugerido = (custo unitário + tarifa fixa + frete) ÷ (1 − taxas percentuais − margem desejada).</p>}</section>)}
-   </div>
-  </div>
-  <HybridQuote simulations={simulations}/>
- <section className="panel simulation-library"><div className="section-title"><div><p className="eyebrow">HISTÓRICO DE CÁLCULOS</p><h2>Simulações salvas</h2><p className="muted">Busque, edite, atualize ou exclua uma ficha de cálculo.</p></div><span className="badge">{simulations.length}</span></div><label className="simulation-search" htmlFor="simulation-search"><Search size={17}/><span>Buscar simulação</span><input id="simulation-search" value={simulationSearch} onChange={event=>setSimulationSearch(event.target.value)} placeholder="Nome do produto"/></label>{simulationsLoading?<p className="muted">Carregando simulações…</p>:simulations.length===0?<p className="callout">Nenhuma simulação salva neste ambiente.</p>:<div className="simulation-list">{simulations.filter(item=>item.nome.toLocaleLowerCase('pt-BR').includes(simulationSearch.trim().toLocaleLowerCase('pt-BR'))).map(item=><article key={item.id}><div><strong>{item.nome}</strong><span><Clock3 size={14}/>{new Date(item.updated_at).toLocaleString('pt-BR')}</span></div><dl><div><dt>Custo unitário</dt><dd>{money(Number(item.result.unit))}</dd></div><div><dt>Preço sugerido</dt><dd>{money(Number(item.result.suggested))}</dd></div></dl><div className="simulation-actions"><button type="button" className="secondary" disabled={editingSimulationId===item.id||Boolean(deletingSimulationId)} onClick={()=>openSimulation(item)}><FolderOpen size={16}/>{editingSimulationId===item.id?'Em edição':'Editar cálculo'}</button><button type="button" className="simulation-delete" disabled={Boolean(deletingSimulationId)} onClick={()=>void deleteSimulation(item)}><Trash2 size={16}/>{deletingSimulationId===item.id?'Excluindo…':'Excluir'}</button></div></article>)}</div>}</section>
+<section className="panel pricing-final-actions"><h2>Finalização</h2>{graphic&&environment==='desenvolvimento'&&<p className="muted">Na homologação, salve a simulação. A criação de produtos gráficos no catálogo compartilhado está desabilitada.</p>}{editingSimulationId&&<p className="muted">Salve as alterações para atualizar o cálculo existente.</p>}<div className="actions"><button disabled={!loaded||busy} onClick={()=>void generateQuote()}><FileText size={17}/>{quoteGenerating?'Gerando…':'Gerar orçamento'}</button><button className="secondary" disabled={!loaded||busy} onClick={()=>{if(validateCalculation())void saveSimulation()}}><Archive size={17}/>{simulationSaving?'Salvando…':editingSimulationId?'Salvar alterações':'Salvar simulação'}</button><button className="secondary" disabled={!loaded||busy||saved||(graphic&&environment==='desenvolvimento')} onClick={()=>{if(validateCalculation())void saveProduct()}}><Save size={17}/>{saving?'Salvando…':saved?'Produto salvo':'Salvar produto'}</button>{editingSimulationId&&<button className="secondary" disabled={busy} onClick={cancelSimulationEditing}>Cancelar edição</button>}</div><output className="notice" aria-live="polite">{status}</output></section></div></div>
+ </div>
+ <div hidden={activeTab!=='simulations'}><output className="notice" aria-live="polite">{status}</output> <section className="panel simulation-library"><div className="section-title"><div><p className="eyebrow">HISTÓRICO DE CÁLCULOS</p><h2>Simulações salvas</h2><p className="muted">Busque, edite, atualize ou exclua uma ficha de cálculo.</p></div><span className="badge">{simulations.length}</span></div><label className="simulation-search" htmlFor="simulation-search"><Search size={17}/><span>Buscar simulação</span><input id="simulation-search" value={simulationSearch} onChange={event=>setSimulationSearch(event.target.value)} placeholder="Nome do produto"/></label>{simulationsLoading?<p className="muted">Carregando simulações…</p>:simulations.length===0?<p className="callout">Nenhuma simulação salva neste ambiente.</p>:<div className="simulation-list">{simulations.filter(item=>item.nome.toLocaleLowerCase('pt-BR').includes(simulationSearch.trim().toLocaleLowerCase('pt-BR'))).map(item=><article key={item.id}><div><strong>{item.nome}</strong><span><Clock3 size={14}/>{new Date(item.updated_at).toLocaleString('pt-BR')}</span></div><dl><div><dt>Custo unitário</dt><dd>{money(Number(item.result.unit))}</dd></div><div><dt>Preço sugerido</dt><dd>{money(Number(item.result.suggested))}</dd></div></dl><div className="simulation-actions"><button type="button" className="secondary" disabled={editingSimulationId===item.id||Boolean(deletingSimulationId)} onClick={()=>openSimulation(item)}><FolderOpen size={16}/>{editingSimulationId===item.id?'Em edição':'Editar cálculo'}</button><button type="button" className="simulation-delete" disabled={Boolean(deletingSimulationId)} onClick={()=>void deleteSimulation(item)}><Trash2 size={16}/>{deletingSimulationId===item.id?'Excluindo…':'Excluir'}</button></div></article>)}</div>}</section></div>
+ <div hidden={activeTab!=='hybrid'}><HybridQuote simulations={simulations}/></div>
  </div>;
 }
 
