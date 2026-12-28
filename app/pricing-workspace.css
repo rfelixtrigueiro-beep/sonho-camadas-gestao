@@ -48,3 +48,11 @@
 .pricing-workspace .simulation-library{margin-top:12px}
 @media(max-width:1050px){.pricing-workspace .pricing-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto}.pricing-workspace .pricing-inputs{grid-column:1;grid-row:1}.pricing-workspace .calculator-result{grid-column:1;grid-row:2;position:static;max-height:none;overflow:visible}.pricing-workspace .pricing-finalization{grid-column:1;grid-row:3}.pricing-workspace .result-pair{grid-template-columns:1fr 1fr}}
 @media(max-width:600px){.pricing-toolbar,.pricing-heading{align-items:flex-start}.pricing-tabs{width:100%;display:grid;grid-template-columns:1fr}.pricing-tabs button{justify-content:flex-start}.pricing-workspace .panel{padding:16px}.pricing-workspace .fields,.pricing-workspace .result-pair{grid-template-columns:1fr}.pricing-mode-options{grid-template-columns:1fr}.pricing-mode-options button:not([data-slot]){min-height:64px}.pricing-workspace .printer-values{grid-template-columns:1fr}.pricing-utilities{width:100%}.pricing-utilities button{flex:1}.pricing-workspace .pricing-final-actions .actions button{width:100%}}
+
+.graphic-time-summary{border:1px solid #dce7e4;background:#f7faf9;border-radius:10px;padding:12px;margin:12px 0}
+.graphic-time-summary h3{font-size:14px;margin:0 0 5px;color:#173441}
+.graphic-time-summary dl{margin:0}
+.graphic-time-summary dl>div{font-size:13px;padding:7px 0;gap:8px}
+.graphic-time-summary dd{margin:0;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.graphic-time-summary .graphic-machine-total{color:#126454;font-weight:700}
+.graphic-time-summary small{display:block;margin-top:8px;color:#566573;font-size:11px}
