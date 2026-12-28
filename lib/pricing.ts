@@ -1,5 +1,5 @@
 export type SupplyUse={supplyId:string;name:string;quantity:string;unit:string;costPerUnit:string;quoteLot?:boolean};
-export type Sheet={name:string;batch:string;supplies:SupplyUse[];hours:string;printerId:string;printerName:string;printerWatts:string;printerKwh:string;printerHourly:string;minutes:string;labor:string;loss:string;commission:string;payment:string;tax:string;fixed:string;shipping:string;margin:string;price:string;productionDays:string;quoteQuantity?:string;quoteNotes?:string;quoteDiscountType?:string;quoteDiscountValue?:string;printDuration?:string;quoteDeadlineManual?:boolean;quoteHoursPerWorkday?:string};
+export type Sheet={mode?:'3d'|'graphic';cutterId?:string;cutterName?:string;cutterWatts?:string;cutterKwh?:string;cutterHourly?:string;cutMinutes?:string;designCost?:string;name:string;batch:string;supplies:SupplyUse[];hours:string;printerId:string;printerName:string;printerWatts:string;printerKwh:string;printerHourly:string;minutes:string;labor:string;loss:string;commission:string;payment:string;tax:string;fixed:string;shipping:string;margin:string;price:string;productionDays:string;quoteQuantity?:string;quoteNotes?:string;quoteDiscountType?:string;quoteDiscountValue?:string;printDuration?:string;quoteDeadlineManual?:boolean;quoteHoursPerWorkday?:string};
 
 export const blank:Sheet={name:'',batch:'',supplies:[],hours:'',printerId:'',printerName:'',printerWatts:'',printerKwh:'',printerHourly:'',minutes:'0',labor:'0',loss:'0',commission:'0',payment:'0',tax:'0',fixed:'0',shipping:'0',margin:'0',price:'0',productionDays:'0'};
 export const example:Sheet={name:'Vaso Aurora (exemplo)',batch:'10',supplies:[],hours:'6',printerId:'',printerName:'',printerWatts:'',printerKwh:'',printerHourly:'',minutes:'30',labor:'24',loss:'5',commission:'0',payment:'0',tax:'0',fixed:'0',shipping:'0',margin:'35',price:'20',productionDays:'0'};
@@ -40,12 +40,21 @@ export function estimateQuoteProduction(quoteQuantity:number,batchQuantity:numbe
 }
 
 export function calculate(s:Sheet){
+ const graphic=s.mode==='graphic';
  const errors:Record<string,string>={};
  const n:Record<string,number>={};
  if(!s.name.trim())errors.name='Informe o nome do produto.';
  for(const k of ['batch','hours','printerWatts','printerKwh','printerHourly','minutes','labor','loss','commission','payment','tax','fixed','shipping','margin']){
   n[k]=number(s[k as keyof Sheet] as string);
   if(!Number.isFinite(n[k])||n[k]<0)errors[k]='Informe um número válido. Use 0 se não houver custo.';
+ }
+ if(graphic){
+  for(const k of ['cutterWatts','cutterKwh','cutterHourly','cutMinutes','designCost']){n[k]=number(String(s[k as keyof Sheet]??''));if(!Number.isFinite(n[k])||n[k]<0)errors[k]='Informe um número válido (0 se não houver custo).';}
+  if(!s.cutterId||!s.cutterName?.trim())errors.cutterId='Selecione a máquina de recorte.';
+  else if(s.cutterId===s.printerId)errors.cutterId='Selecione equipamentos diferentes para impressão e recorte.';
+  if(n.hours<=0)errors.hours='Informe o tempo de impressão por folha.';
+  if(n.cutMinutes<=0)errors.cutMinutes='Informe o tempo de corte por folha.';
+  if(!s.supplies.some(item=>!item.quoteLot))errors.supplies='Adicione pelo menos um insumo por folha.';
  }
  if(!s.printerId||!s.printerName.trim())errors.printerId='Selecione a impressora utilizada.';
  if(errors.hours)errors.hours='Informe o tempo em horas e minutos, no formato HH:MM (ex.: 04:54).';
@@ -70,11 +79,15 @@ export function calculate(s:Sheet){
  if(Object.keys(errors).length)return {errors,result:null};
  const parts=[
   ['Insumos',supplies/n.batch],
-  ['Reserva de perdas dos insumos',supplies*n.loss/100/n.batch],
+  ['Reserva de perdas dos insumos',graphic?0:supplies*n.loss/100/n.batch],
   ['Energia',n.hours*n.printerWatts/1000*n.printerKwh/n.batch],
   ['Máquina',n.hours*n.printerHourly/n.batch],
   ['Trabalho manual',n.minutes/60*n.labor/n.batch],
  ] as [string,number][];
+ if(graphic){
+  parts.push(['Energia de recorte',n.cutMinutes/60*n.cutterWatts/1000*n.cutterKwh/n.batch],['Máquina de recorte',n.cutMinutes/60*n.cutterHourly/n.batch]);
+  parts.splice(1,1,['Reserva de perdas da produção',parts.reduce((sum,p)=>sum+p[1],0)*n.loss/100]);
+ }
  const unit=parts.reduce((sum,p)=>sum+p[1],0);
  const expenses=n.fixed+n.shipping;
  const suggested=(unit+expenses)/(1-rates-margin);
@@ -123,9 +136,40 @@ export function normalizeSheet(v:unknown):Sheet|null{
  const printDuration=typeof source.printDuration==='string'?source.printDuration:undefined;
  const quoteDeadlineManual=typeof source.quoteDeadlineManual==='boolean'?source.quoteDeadlineManual:number(productionDays)>0;
  const quoteHoursPerWorkday=typeof source.quoteHoursPerWorkday==='string'?source.quoteHoursPerWorkday:undefined;
- const normalized=Object.assign({},blank,Object.fromEntries(scalarKeys.map(k=>[k,source[k]])),printer,{supplies,productionDays,quoteQuantity,quoteNotes,quoteDiscountType,quoteDiscountValue,printDuration,quoteDeadlineManual,quoteHoursPerWorkday}) as Sheet;
+ const graphic=source.mode==='graphic'?{mode:'graphic' as const,...Object.fromEntries(['cutterId','cutterName','cutterWatts','cutterKwh','cutterHourly','cutMinutes','designCost'].map(k=>[k,typeof source[k]==='string'?source[k]:'']))}:{mode:'3d' as const};
+ const normalized=Object.assign({},blank,Object.fromEntries(scalarKeys.map(k=>[k,source[k]])),printer,{supplies,productionDays,quoteQuantity,quoteNotes,quoteDiscountType,quoteDiscountValue,printDuration,quoteDeadlineManual,quoteHoursPerWorkday},graphic) as Sheet;
  for(const key of ['minutes','labor','loss','commission','payment','tax','fixed','shipping','margin','price','productionDays'] as const)if(!normalized[key].trim())normalized[key]='0';
  return normalized;
 }
 
 export function validSheet(v:unknown):v is Sheet{return normalizeSheet(v)!==null;}
+
+/** Quote graphics by complete sheets, not fractional production batches. */
+export function calculateGraphicQuote(s:Sheet,quantity:number){
+ if(s.mode!=='graphic'||!Number.isSafeInteger(quantity)||quantity<1)return null;
+ const {result}=calculate(s);
+ const capacity=number(s.batch);
+ const design=number(s.designCost??'');
+ const margin=number(s.margin)/100;
+ if(!result||!Number.isSafeInteger(capacity)||capacity<1)return null;
+ const sheets=Math.ceil(quantity/capacity);
+ const cost=sheets*result.batch+design+quantity*result.expenses+result.quoteLotCost;
+ const base=sheets*result.batch+quantity*result.expenses;
+ const denominator=1-result.rates-margin;
+ // Existing whole-quote supplies remain a single, unmarked-up surcharge.
+ const suggestedCents=Math.ceil((base+design)/denominator*100-1e-9)+Math.round(result.quoteLotCost*100);
+ const manualCents=result.price===null?null:Math.round((quantity*result.price+design/denominator)*100)+Math.round(result.quoteLotCost*100);
+ const totalCents=manualCents??suggestedCents;
+ if(![sheets,sheets*capacity,suggestedCents,totalCents].every(Number.isSafeInteger)||!Number.isFinite(cost))return null;
+ return {sheets,capacity:sheets*capacity,cost,design,suggestedCents,totalCents};
+}
+
+/** Existing 3D pricing and complete-sheet graphics pricing in one multi-item quote. */
+export function quoteItemCents(sheet:Sheet,quantity:number):number|null{
+ if(!Number.isSafeInteger(quantity)||quantity<1)return null;
+ if(sheet.mode==='graphic')return calculateGraphicQuote(sheet,quantity)?.totalCents??null;
+ const {result}=calculate(sheet);
+ if(!result)return null;
+ const cents=quantity*Math.round((result.price??result.suggested)*100)+Math.round(result.quoteLotCost*100);
+ return Number.isSafeInteger(cents)&&cents>=0?cents:null;
+}
