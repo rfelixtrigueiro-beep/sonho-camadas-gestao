@@ -37,6 +37,6 @@ export default function Demo({administrator,userId,boardOnly=false}:{administrat
  <div hidden={page!==5}><Receivables administrator={administrator} customerVersion={customerVersion}/></div>
  <div hidden={page!==6}><Portfolio administrator={administrator} userId={userId}/></div>
  <div hidden={page!==7}><Sellers administrator={administrator} userId={userId}/></div>
- {administrator&&<div hidden={page!==8}><Registries onCatalogChanged={()=>setCatalogVersion(version=>version+1)} customerVersion={customerVersion} onCustomerChanged={customerChanged}/></div>}
+ {administrator&&<div hidden={page!==8}><Registries userId={userId} onCatalogChanged={()=>setCatalogVersion(version=>version+1)} customerVersion={customerVersion} onCustomerChanged={customerChanged}/></div>}
  <footer>SONHO EM CAMADAS 3D <span>Sistema de gestão</span></footer></div></main></SidebarProvider>;
 }
